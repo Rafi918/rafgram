@@ -44,12 +44,12 @@ public final class RafGramSettingsViewController: UITableViewController {
     }
 
     public override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if sections[section].features.isEmpty { return 1 }
-        return section < sections.count ? sections[section].features.count : 2
+        guard section < sections.count else { return 3 }
+        return sections[section].features.isEmpty ? 1 : sections[section].features.count
     }
 
     public override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        if sections[indexPath.section].features.isEmpty {
+        if indexPath.section < sections.count && sections[indexPath.section].features.isEmpty {
             let cell = tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath)
             var content = cell.defaultContentConfiguration()
             switch sections[indexPath.section].title {
@@ -86,6 +86,10 @@ public final class RafGramSettingsViewController: UITableViewController {
         let cell = tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath)
         var content = cell.defaultContentConfiguration()
         if indexPath.row == 0 {
+            content.text = "إدارة المخفية والمقفلة"
+            content.secondaryText = "خلف بصمة أو رمز الجهاز"
+            cell.accessoryType = .disclosureIndicator
+        } else if indexPath.row == 1 {
             content.text = "المحذوف والمعدّل المحفوظ"
             content.secondaryText = "\(RafGramStore.shared.entries().count) عنصر"
             cell.accessoryType = .disclosureIndicator
@@ -117,7 +121,7 @@ public final class RafGramSettingsViewController: UITableViewController {
 
     public override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if sections[indexPath.section].features.isEmpty {
+        if indexPath.section < sections.count && sections[indexPath.section].features.isEmpty {
             let vc: UIViewController
             switch sections[indexPath.section].title {
             case "الخط": vc = RafGramFontViewController()
@@ -129,6 +133,10 @@ public final class RafGramSettingsViewController: UITableViewController {
         }
         guard indexPath.section == sections.count else { return }
         if indexPath.row == 0 {
+            navigationController?.pushViewController(
+                RafGramWave2PrivacyViewController(accountPeerId: Int64(RafGramStore.shared.accountKey) ?? 0, nameResolver: nil),
+                animated: true)
+        } else if indexPath.row == 1 {
             navigationController?.pushViewController(RafGramArchiveViewController(), animated: true)
         } else {
             let alert = UIAlertController(title: "مسح الخزنة؟",
@@ -166,7 +174,7 @@ final class RafGramArchiveViewController: UITableViewController {
             cell.detailTextLabel?.text = "فعّل حفظ المحذوف وستظهر الرسائل هنا"
         } else {
             let e = entries[indexPath.row]
-            let kind = e.kind == "deleted" ? "محذوفة" : (e.kind == "edited" ? "معدّلة" : "مرة واحدة")
+            let kind = e.kind == "deleted" ? "محذوفة" : (e.kind == "edited" ? "معدّلة" : (e.kind == "restricted" ? "مقيدة" : "مرة واحدة"))
             cell.textLabel?.text = e.text.isEmpty ? "(وسائط)" : e.text
             cell.textLabel?.numberOfLines = 3
             cell.detailTextLabel?.text = kind + " · " + DateFormatter.localizedString(from: e.capturedAt, dateStyle: .short, timeStyle: .short)
@@ -174,8 +182,26 @@ final class RafGramArchiveViewController: UITableViewController {
                 cell.detailTextLabel?.text = "قبل: \(from)"
             }
         }
-        cell.selectionStyle = .none
+        cell.selectionStyle = entries.isEmpty ? .none : .default
         return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard !entries.isEmpty else { return }
+        let e = entries[indexPath.row]
+        var items: [Any] = []
+        if let name = e.mediaFileName, let data = RafGramStore.shared.openMedia(fileName: name) {
+            if let image = UIImage(data: data) { items.append(image) }
+            else {
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(name.replacingOccurrences(of: ".vault", with: ""))
+                try? data.write(to: url, options: [.atomic, .completeFileProtection])
+                items.append(url)
+            }
+        }
+        if !e.text.isEmpty { items.append(e.text) }
+        guard !items.isEmpty else { return }
+        present(UIActivityViewController(activityItems: items, applicationActivities: nil), animated: true)
     }
 }
 

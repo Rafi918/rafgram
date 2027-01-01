@@ -1,0 +1,450 @@
+// RafGram — Wave 2 privacy: hidden chats, per-chat lock, and the gates for
+// hiding sponsored messages / the stories strip and always offering message
+// translation. Hooks live in patches/0010-translation-hidden-hide.patch.
+//
+// Honest limits (also shown in the management screen):
+// - Hidden chats are filtered out of the chat list (root, archive, folders)
+//   only. Search, notifications, share/forward pickers and chat previews can
+//   still surface them; opening one through normal navigation asks for device
+//   authentication first. Unread badges / archive counters still count them.
+// - The chat lock gates normal navigation (navigateToChatController). Direct
+//   makeChatController callers and previews are not gated.
+// - Authentication is the device passcode / biometrics (LocalAuthentication).
+//   If the device has no passcode, the gate cannot run and locked/hidden
+//   chats open without it — there is no RafGram PIN in this wave.
+// - Nothing here touches Premium: translation uses Telegram's existing
+//   per-message translate path / the iOS system sheet, just always offered.
+
+import Foundation
+import UIKit
+import LocalAuthentication
+import CryptoKit
+import Security
+
+public enum RafGramWave2 {
+    /// How long an authentication keeps a chat unlocked / hidden chats
+    /// revealed. Cleared early when the app enters the background.
+    public static let sessionDuration: TimeInterval = 5 * 60
+
+    // MARK: - Feature flags (per account, independent of RafGramStore.accountKey)
+
+    /// Reads a feature switch for a specific account. RafGramStore.accountKey
+    /// is only set when the RafGram settings screen opens, so hooks that know
+    /// their account must not rely on it; this mirrors RafGramStore's storage
+    /// format ("rafgram.<accountPeerId>.<feature>") exactly.
+    public static func isEnabled(_ feature: RafGramFeature, accountPeerId: Int64) -> Bool {
+        let defaults = UserDefaults(suiteName: "group.me.devrafi.rafgram") ?? .standard
+        let key = "rafgram.\(accountPeerId).\(feature.rawValue)"
+        if defaults.object(forKey: key) == nil {
+            return feature.defaultOn
+        }
+        return defaults.bool(forKey: key)
+    }
+
+    /// Keeps RafGramStore.accountKey in step with the account on screen, for
+    /// the hooks that can only read the shared store (stories strip, wave 1).
+    public static func syncAccountKey(accountPeerId: Int64) {
+        let key = "\(accountPeerId)"
+        if RafGramStore.shared.accountKey != key {
+            RafGramStore.shared.accountKey = key
+        }
+    }
+
+    // MARK: - Hidden / locked sets (encrypted at rest, per account)
+
+    public struct PrivacySets: Codable, Equatable {
+        public var hidden: Set<Int64> = []
+        public var locked: Set<Int64> = []
+        public init() {}
+    }
+
+    private static let lock = NSLock()
+    private static var cache: [Int64: PrivacySets] = [:]
+    private static var unlockedUntil: [String: Date] = [:]
+    private static var revealedUntil: [String: Date] = [:]
+    private static var revealAllUntil: [Int64: Date] = [:]
+
+    private static func sessionKey(peerId: Int64, accountPeerId: Int64) -> String {
+        "\(accountPeerId):\(peerId)"
+    }
+
+    private static func setsFile(accountPeerId: Int64) -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("RafGramPrivacy", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                 attributes: [.protectionKey: FileProtectionType.complete])
+        return dir.appendingPathComponent("\(accountPeerId).bin")
+    }
+
+    private static func setsKey(accountPeerId: Int64) -> SymmetricKey {
+        let tag = "me.devrafi.rafgram.privacy.\(accountPeerId)"
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrAccount as String: tag,
+                                    kSecReturnData as String: true]
+        var item: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+           let data = item as? Data, data.count == 32 {
+            return SymmetricKey(data: data)
+        }
+        let key = SymmetricKey(size: .bits256)
+        let raw = key.withUnsafeBytes { Data($0) }
+        let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrAccount as String: tag,
+                                  kSecValueData as String: raw,
+                                  kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        SecItemAdd(add as CFDictionary, nil)
+        return key
+    }
+
+    public static func privacySets(accountPeerId: Int64) -> PrivacySets {
+        lock.lock(); defer { lock.unlock() }
+        if let cached = cache[accountPeerId] {
+            return cached
+        }
+        var sets = PrivacySets()
+        if let sealed = try? Data(contentsOf: setsFile(accountPeerId: accountPeerId)),
+           let box = try? AES.GCM.SealedBox(combined: sealed),
+           let json = try? AES.GCM.open(box, using: setsKey(accountPeerId: accountPeerId)),
+           let decoded = try? JSONDecoder().decode(PrivacySets.self, from: json) {
+            sets = decoded
+        }
+        cache[accountPeerId] = sets
+        return sets
+    }
+
+    private static func save(_ sets: PrivacySets, accountPeerId: Int64) {
+        lock.lock()
+        cache[accountPeerId] = sets
+        lock.unlock()
+        if let json = try? JSONEncoder().encode(sets),
+           let box = try? AES.GCM.seal(json, using: setsKey(accountPeerId: accountPeerId)),
+           let combined = box.combined {
+            try? combined.write(to: setsFile(accountPeerId: accountPeerId),
+                                options: [.atomic, .completeFileProtection])
+        }
+        // Reuses the flags notification: the chat list observes it to rebuild
+        // its entries, so hiding/unhiding applies without waiting for a new
+        // message to refresh the list.
+        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+        NotificationCenter.default.post(name: .rafGramPrivacyChanged, object: nil)
+    }
+
+    public static func isHidden(peerId: Int64, accountPeerId: Int64) -> Bool {
+        privacySets(accountPeerId: accountPeerId).hidden.contains(peerId)
+    }
+
+    public static func isLocked(peerId: Int64, accountPeerId: Int64) -> Bool {
+        privacySets(accountPeerId: accountPeerId).locked.contains(peerId)
+    }
+
+    public static func setHidden(_ hidden: Bool, peerId: Int64, accountPeerId: Int64) {
+        var sets = privacySets(accountPeerId: accountPeerId)
+        if hidden { sets.hidden.insert(peerId) } else { sets.hidden.remove(peerId) }
+        save(sets, accountPeerId: accountPeerId)
+    }
+
+    public static func setLocked(_ locked: Bool, peerId: Int64, accountPeerId: Int64) {
+        var sets = privacySets(accountPeerId: accountPeerId)
+        if locked { sets.locked.insert(peerId) } else { sets.locked.remove(peerId) }
+        save(sets, accountPeerId: accountPeerId)
+    }
+
+    public static func clearAll(accountPeerId: Int64) {
+        save(PrivacySets(), accountPeerId: accountPeerId)
+        lockSession()
+    }
+
+    // MARK: - Unlock / reveal sessions
+
+    private static let backgroundObserver: NSObjectProtocol = {
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil, queue: .main
+        ) { _ in
+            RafGramWave2.lockSession()
+        }
+    }()
+
+    public static func markUnlocked(peerId: Int64, accountPeerId: Int64) {
+        _ = backgroundObserver
+        let until = Date().addingTimeInterval(sessionDuration)
+        lock.lock()
+        unlockedUntil[sessionKey(peerId: peerId, accountPeerId: accountPeerId)] = until
+        revealedUntil[sessionKey(peerId: peerId, accountPeerId: accountPeerId)] = until
+        lock.unlock()
+        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+    }
+
+    public static func revealAllHidden(accountPeerId: Int64) {
+        _ = backgroundObserver
+        lock.lock()
+        revealAllUntil[accountPeerId] = Date().addingTimeInterval(sessionDuration)
+        lock.unlock()
+        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+    }
+
+    public static func lockSession() {
+        lock.lock()
+        unlockedUntil.removeAll()
+        revealedUntil.removeAll()
+        revealAllUntil.removeAll()
+        lock.unlock()
+        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+    }
+
+    private static func sessionActive(_ table: [String: Date], peerId: Int64, accountPeerId: Int64) -> Bool {
+        guard let until = table[sessionKey(peerId: peerId, accountPeerId: accountPeerId)] else {
+            return false
+        }
+        return until > Date()
+    }
+
+    /// Chat-list filter: true when this chat must not be listed right now.
+    public static func shouldHideFromChatList(peerId: Int64, accountPeerId: Int64) -> Bool {
+        guard isEnabled(.hiddenChats, accountPeerId: accountPeerId),
+              isHidden(peerId: peerId, accountPeerId: accountPeerId) else {
+            return false
+        }
+        lock.lock(); defer { lock.unlock() }
+        if let until = revealAllUntil[accountPeerId], until > Date() {
+            return false
+        }
+        return !sessionActive(revealedUntil, peerId: peerId, accountPeerId: accountPeerId)
+    }
+
+    /// Navigation gate: true when opening this chat must authenticate first.
+    /// Returns false when the device has no passcode/biometrics to check
+    /// against, so a removed device passcode cannot trap the chat forever.
+    public static func needsAuthentication(peerId: Int64, accountPeerId: Int64) -> Bool {
+        guard canAuthenticate else { return false }
+        let sets = privacySets(accountPeerId: accountPeerId)
+        lock.lock(); defer { lock.unlock() }
+        if isEnabled(.chatLock, accountPeerId: accountPeerId),
+           sets.locked.contains(peerId),
+           !sessionActive(unlockedUntil, peerId: peerId, accountPeerId: accountPeerId) {
+            return true
+        }
+        if isEnabled(.hiddenChats, accountPeerId: accountPeerId),
+           sets.hidden.contains(peerId),
+           !sessionActive(revealedUntil, peerId: peerId, accountPeerId: accountPeerId) {
+            if let until = revealAllUntil[accountPeerId], until > Date() {
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
+    // MARK: - Device authentication
+
+    public static var canAuthenticate: Bool {
+        var error: NSError?
+        return LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+    }
+
+    /// Biometrics or device passcode. Completion always runs on the main queue.
+    public static func authenticate(reason: String, completion: @escaping (Bool) -> Void) {
+        let context = LAContext()
+        context.localizedFallbackTitle = "استخدام رمز الجهاز"
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            DispatchQueue.main.async { completion(false) }
+            return
+        }
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+            DispatchQueue.main.async { completion(success) }
+        }
+    }
+}
+
+public extension Notification.Name {
+    static let rafGramPrivacyChanged = Notification.Name("rafgram.privacyChanged")
+}
+
+// MARK: - Management screen (settings integration: push this controller)
+
+/// Lists hidden/locked chats behind device authentication. RafGramKit has no
+/// peer names, so rows show the peer id unless the host passes a resolver:
+/// `RafGramWave2PrivacyViewController(accountPeerId:nameResolver:)`.
+public final class RafGramWave2PrivacyViewController: UITableViewController {
+    private let accountPeerId: Int64
+    private let nameResolver: ((Int64) -> String?)?
+    private var authenticated = false
+    private var sets = RafGramWave2.PrivacySets()
+
+    public init(accountPeerId: Int64, nameResolver: ((Int64) -> String?)? = nil) {
+        self.accountPeerId = accountPeerId
+        self.nameResolver = nameResolver
+        super.init(style: .insetGrouped)
+        title = "المخفية والمقفلة"
+    }
+
+    /// Uses the account RafGramStore currently points at (set when the
+    /// RafGram settings screen opens).
+    public convenience init(nameResolver: ((Int64) -> String?)? = nil) {
+        self.init(accountPeerId: Int64(RafGramStore.shared.accountKey) ?? 0,
+                  nameResolver: nameResolver)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private var didRequestAuthentication = false
+
+    public override func viewDidLoad() {
+        super.viewDidLoad()
+        navigationItem.largeTitleDisplayMode = .never
+    }
+
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !didRequestAuthentication {
+            didRequestAuthentication = true
+            authenticate()
+        }
+    }
+
+    private func authenticate() {
+        RafGramWave2.authenticate(reason: "عرض المحادثات المخفية والمقفلة") { [weak self] ok in
+            guard let self else { return }
+            self.authenticated = ok
+            if ok {
+                self.sets = RafGramWave2.privacySets(accountPeerId: self.accountPeerId)
+            }
+            self.tableView.reloadData()
+        }
+    }
+
+    private var hiddenIds: [Int64] { sets.hidden.sorted() }
+    private var lockedIds: [Int64] { sets.locked.sorted() }
+
+    public override func numberOfSections(in tableView: UITableView) -> Int {
+        authenticated ? 3 : 1
+    }
+
+    public override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard authenticated else { return nil }
+        switch section {
+        case 0: return "المحادثات المخفية"
+        case 1: return "المحادثات المقفلة"
+        default: return "الجلسة"
+        }
+    }
+
+    public override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        guard authenticated else {
+            return "التحقق ببصمة أو رمز الجهاز مطلوب. إذا ما عندك رمز جهاز، القفل ما يشتغل."
+        }
+        guard section == 2 else { return nil }
+        return "الإخفاء من قائمة المحادثات فقط: البحث والإشعارات وقوائم المشاركة قد تظهر المحادثة، وفتحها يطلب التحقق. الجلسة تنقفل بعد 5 دقائق أو عند خروجك من التطبيق."
+    }
+
+    public override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        guard authenticated else { return 1 }
+        switch section {
+        case 0: return max(hiddenIds.count, 1)
+        case 1: return max(lockedIds.count, 1)
+        default: return 3
+        }
+    }
+
+    private func title(for peerId: Int64) -> String {
+        nameResolver?(peerId) ?? "محادثة \(peerId)"
+    }
+
+    public override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "w2")
+            ?? UITableViewCell(style: .subtitle, reuseIdentifier: "w2")
+        cell.accessoryView = nil
+        cell.accessoryType = .none
+        cell.selectionStyle = .none
+        cell.textLabel?.textColor = .label
+        cell.detailTextLabel?.text = nil
+
+        guard authenticated else {
+            cell.textLabel?.text = "اضغط للتحقق"
+            cell.selectionStyle = .default
+            return cell
+        }
+        switch indexPath.section {
+        case 0:
+            if hiddenIds.isEmpty {
+                cell.textLabel?.text = "لا محادثات مخفية"
+                cell.detailTextLabel?.text = "اضغط مطولاً على محادثة بالقائمة واختر «إخفاء المحادثة»"
+            } else {
+                cell.textLabel?.text = title(for: hiddenIds[indexPath.row])
+                cell.detailTextLabel?.text = "اسحب للإظهار"
+            }
+        case 1:
+            if lockedIds.isEmpty {
+                cell.textLabel?.text = "لا محادثات مقفلة"
+                cell.detailTextLabel?.text = "اضغط مطولاً على محادثة بالقائمة واختر «قفل المحادثة»"
+            } else {
+                cell.textLabel?.text = title(for: lockedIds[indexPath.row])
+                cell.detailTextLabel?.text = "اسحب لإلغاء القفل"
+            }
+        default:
+            cell.selectionStyle = .default
+            switch indexPath.row {
+            case 0:
+                cell.textLabel?.text = "إظهار المخفية مؤقتاً (5 دقائق)"
+            case 1:
+                cell.textLabel?.text = "قفل الجلسة الآن"
+            default:
+                cell.textLabel?.text = "مسح كل المخفية والمقفلة"
+                cell.textLabel?.textColor = .systemRed
+            }
+        }
+        return cell
+    }
+
+    public override func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool {
+        guard authenticated else { return false }
+        if indexPath.section == 0 { return !hiddenIds.isEmpty }
+        if indexPath.section == 1 { return !lockedIds.isEmpty }
+        return false
+    }
+
+    public override func tableView(_ tableView: UITableView,
+                                   commit editingStyle: UITableViewCell.EditingStyle,
+                                   forRowAt indexPath: IndexPath) {
+        guard editingStyle == .delete else { return }
+        if indexPath.section == 0 {
+            RafGramWave2.setHidden(false, peerId: hiddenIds[indexPath.row], accountPeerId: accountPeerId)
+        } else if indexPath.section == 1 {
+            RafGramWave2.setLocked(false, peerId: lockedIds[indexPath.row], accountPeerId: accountPeerId)
+        }
+        sets = RafGramWave2.privacySets(accountPeerId: accountPeerId)
+        tableView.reloadData()
+    }
+
+    public override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard authenticated else {
+            authenticate()
+            return
+        }
+        guard indexPath.section == 2 else { return }
+        switch indexPath.row {
+        case 0:
+            RafGramWave2.revealAllHidden(accountPeerId: accountPeerId)
+            navigationController?.popViewController(animated: true)
+        case 1:
+            RafGramWave2.lockSession()
+            authenticated = false
+            tableView.reloadData()
+        default:
+            let alert = UIAlertController(
+                title: "مسح الكل؟",
+                message: "ترجع كل المحادثات المخفية للقائمة وينلغي قفل المقفلة.",
+                preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "إلغاء", style: .cancel))
+            alert.addAction(UIAlertAction(title: "مسح", style: .destructive) { [weak self] _ in
+                guard let self else { return }
+                RafGramWave2.clearAll(accountPeerId: self.accountPeerId)
+                self.sets = RafGramWave2.PrivacySets()
+                self.tableView.reloadData()
+            })
+            present(alert, animated: true)
+        }
+    }
+}

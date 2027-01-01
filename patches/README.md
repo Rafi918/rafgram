@@ -16,3 +16,10 @@ RafGramKit/ is copied into the tree first (patch 0002 adds its BUILD).
 
 Status and honest limits: docs/WAVE1_AR.md. Nothing is claimed working
 until the Bitrise build and secondary-account test pass.
+- 0009 view-once/restricted/deleted-in-place with media retention
+- 0010 translation/hidden chats/chat lock/hide sponsored/stories
+- 0011 download manager/local super-search/templates/reminders/
+  chat wallpaper/line spacing
+- 0012 RafGram row in the legacy PeerInfo settings path (device path)
+
+Status and honest limits: docs/WAVE2_AR.md.

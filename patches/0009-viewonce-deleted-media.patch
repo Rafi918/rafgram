@@ -1,0 +1,599 @@
+diff --git a/submodules/TelegramCore/Sources/Utils/RafGramWave2Hooks.swift b/submodules/TelegramCore/Sources/Utils/RafGramWave2Hooks.swift
+new file mode 100644
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/Utils/RafGramWave2Hooks.swift
+@@ -0,0 +1,333 @@
++import Foundation
++import Postbox
++import SwiftSignalKit
++import RafGramKit
++
++// RafGram Wave 2 hooks (patch 0009): view-once / restricted retention and
++// deleted-in-place. Policy, caps and the encrypted vault live in
++// RafGramKit/RafGramWave2Media.swift; this file only adapts TelegramCore
++// types to it. Secret chats are excluded at every entry point, paid
++// content is never touched, and every feature is behind its existing
++// default-OFF RafGramFeature switch.
++//
++// Honest limits:
++// - Retention runs on live delivery (in-order / dialog-top batches).
++//   Messages already stored before the feature was enabled are protected
++//   at consume/expiry time (timer stripping), but no backfill scan runs.
++// - A proactive fetch can still fail (offline, expired file reference,
++//   over cap); the in-chat copy is then the only copy.
++// - Forwarding kept/restricted content is a local UI unlock: the server
++//   may still refuse to forward noforwards or view-once media. The vault
++//   copy is the guaranteed save.
++
++/// Marks a message that was deleted remotely but kept in place by RafGram.
++/// Registered with declareEncodable in AccountManager (patch 0009); the
++/// chat UI shows a «محذوفة» badge next to its timestamp.
++public final class RafGramDeletedMessageAttribute: MessageAttribute {
++    public let deletedAt: Int32
++
++    public init(deletedAt: Int32) {
++        self.deletedAt = deletedAt
++    }
++
++    required public init(decoder: PostboxDecoder) {
++        self.deletedAt = decoder.decodeInt32ForKey("d", orElse: 0)
++    }
++
++    public func encode(_ encoder: PostboxEncoder) {
++        encoder.encodeInt32(self.deletedAt, forKey: "d")
++    }
++}
++
++public extension Message {
++    var rafGramDeletedAt: Int32? {
++        for attribute in self.attributes {
++            if let attribute = attribute as? RafGramDeletedMessageAttribute {
++                return attribute.deletedAt
++            }
++        }
++        return nil
++    }
++}
++
++enum RafGramWave2Hooks {
++    /// RafGramStore scopes flags/vault by accountKey, which wave 1 only
++    /// sets when Settings opens; after a relaunch the hooks would read
++    /// the "default" account and stay off. Bind it from the replay's own
++    /// account before any flag check. (Multi-account still shares one
++    /// global store: the last replay wins, as in wave 1.)
++    static func bindAccount(_ accountPeerId: PeerId) {
++        let key = "\(accountPeerId.toInt64())"
++        if RafGramStore.shared.accountKey != key {
++            RafGramStore.shared.accountKey = key
++        }
++    }
++
++    // MARK: - Timer classification
++
++    /// Whether an attribute is a media view timer (view-once / timed media),
++    /// as opposed to a chat auto-delete period. Mirrors isMediaViewTimer:
++    /// Autoclear is always the cloud media timer; Autoremove is one only
++    /// for view-once or at most a minute.
++    private static func isViewTimer(_ attribute: MessageAttribute) -> Bool {
++        if attribute is AutoclearTimeoutMessageAttribute {
++            return true
++        }
++        if let attribute = attribute as? AutoremoveTimeoutMessageAttribute {
++            return attribute.timeout == viewOnceTimeout || attribute.timeout <= 60
++        }
++        return false
++    }
++
++    private static func hasViewTimer(_ attributes: [MessageAttribute]) -> Bool {
++        attributes.contains(where: isViewTimer)
++    }
++
++    private static func hasRetainableMedia(_ media: [Media]) -> Bool {
++        media.contains { $0 is TelegramMediaImage || $0 is TelegramMediaFile }
++    }
++
++    private static func isEligible(peerId: PeerId, incoming: Bool, media: [Media]) -> Bool {
++        peerId.namespace != Namespaces.Peer.SecretChat && incoming && hasRetainableMedia(media)
++    }
++
++    // MARK: - Arrival: retention decision + view-once timer stripping
++
++    /// Preliminary per-message retention kind, decided from the StoreMessage
++    /// before view-once timers are stripped. Peer-level copy protection is
++    /// only visible after storing, so retainKind(for:preliminary:location:)
++    /// completes the decision. Batch-capped so a large difference cannot
++    /// start an unbounded download burst; the newest messages win.
++    static func retainKinds(for messages: [StoreMessage], location: AddMessagesLocation) -> [MessageId: RafGramWave2Kind] {
++        let atTheTop = location == .UpperHistoryBlock || location == .InOrder
++        guard atTheTop else { return [:] }
++        var result: [MessageId: RafGramWave2Kind] = [:]
++        for message in messages {
++            guard case let .Id(id) = message.id,
++                  isEligible(peerId: id.peerId, incoming: message.flags.contains(.Incoming), media: message.media)
++            else { continue }
++            if hasViewTimer(message.attributes), RafGramStore.shared.isOn(.saveViewOnce) {
++                result[id] = .viewOnce
++            } else if message.flags.contains(.CopyProtected), RafGramStore.shared.isOn(.saveRestricted) {
++                result[id] = .restricted
++            } else if location == .InOrder, RafGramStore.shared.isOn(.keepDeleted) {
++                // Ordinary incoming media, retained only on live delivery
++                // so history fills never trigger mass downloads. The size
++                // policy in RafGramWave2Media still applies per item.
++                result[id] = .deleted
++            }
++        }
++        if result.count > 20 {
++            let keep = Set(messages.compactMap { message -> MessageId? in
++                guard case let .Id(id) = message.id, result[id] != nil else { return nil }
++                return id
++            }.suffix(20))
++            result = result.filter { keep.contains($0.key) }
++        }
++        return result
++    }
++
++    /// Raw copy-protection state, bypassing the saveRestricted gate in
++    /// Message.isCopyProtected() (which reports false while the feature
++    /// is on, exactly when retention needs the true value).
++    static func isRawCopyProtected(_ message: Message) -> Bool {
++        if message.flags.contains(.CopyProtected) {
++            return true
++        }
++        if let group = message.peers[message.id.peerId] as? TelegramGroup,
++           group.flags.contains(.copyProtectionEnabled) {
++            return true
++        }
++        if let channel = message.peers[message.id.peerId] as? TelegramChannel,
++           channel.flags.contains(.copyProtectionEnabled) {
++            return true
++        }
++        return false
++    }
++
++    static func retainKind(for message: Message, preliminary: RafGramWave2Kind?,
++                           location: AddMessagesLocation) -> RafGramWave2Kind? {
++        if let preliminary {
++            return preliminary
++        }
++        let atTheTop = location == .UpperHistoryBlock || location == .InOrder
++        guard atTheTop,
++              isEligible(peerId: message.id.peerId, incoming: message.flags.contains(.Incoming), media: message.media),
++              RafGramStore.shared.isOn(.saveRestricted),
++              isRawCopyProtected(message)
++        else { return nil }
++        return .restricted
++    }
++
++    /// With saveViewOnce on, an incoming timed-media message is stored as
++    /// ordinary media: no countdown, no expiry replacement, reopenable in
++    /// place. Chat auto-delete timers (Autoremove over a minute) and
++    /// secret chats are untouched.
++    static func strippingViewOnceTimer(_ message: StoreMessage) -> StoreMessage {
++        guard RafGramStore.shared.isOn(.saveViewOnce),
++              case let .Id(id) = message.id,
++              isEligible(peerId: id.peerId, incoming: message.flags.contains(.Incoming), media: message.media),
++              hasViewTimer(message.attributes)
++        else { return message }
++        return message.withUpdatedAttributes(message.attributes.filter { !isViewTimer($0) })
++    }
++
++    /// Same stripping for an already-stored message (consume/expiry paths
++    /// for messages that arrived before the feature was enabled).
++    static func strippingViewTimers(from message: Message) -> StoreMessage {
++        var storeForwardInfo: StoreMessageForwardInfo?
++        if let forwardInfo = message.forwardInfo {
++            storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
++        }
++        return StoreMessage(id: message.id, customStableId: nil, globallyUniqueId: message.globallyUniqueId, groupingKey: message.groupingKey, threadId: message.threadId, timestamp: message.timestamp, flags: StoreMessageFlags(message.flags), tags: message.tags, globalTags: message.globalTags, localTags: message.localTags, forwardInfo: storeForwardInfo, authorId: message.author?.id, text: message.text, attributes: message.attributes.filter { !isViewTimer($0) }, media: message.media)
++    }
++
++    // MARK: - Deleted in place
++
++    /// Keeps a remotely deleted message in its place: archives the text,
++    /// tries a vault media capture, strips view timers and dead reply
++    /// markup, and marks it so the UI badges it «محذوفة». Returns false
++    /// when the message must really be deleted (feature off, secret chat,
++    /// own message, already marked, or not stored).
++    static func markDeletedInPlace(transaction: Transaction, id: MessageId,
++                                   accountPeerId: PeerId, mediaBox: MediaBox) -> Bool {
++        guard RafGramStore.shared.isOn(.keepDeleted),
++              id.peerId.namespace != Namespaces.Peer.SecretChat,
++              let message = transaction.getMessage(id),
++              message.author?.id != accountPeerId,
++              message.rafGramDeletedAt == nil
++        else { return false }
++
++        RafGramStore.shared.archive(.init(peerId: id.peerId.toInt64(), messageId: id.id,
++                                          kind: "deleted", text: message.text))
++        if hasRetainableMedia(message.media) {
++            retain(message: message, kind: .deleted, mediaBox: mediaBox)
++        }
++
++        let deletedAt = Int32(Date().timeIntervalSince1970)
++        transaction.updateMessage(id, update: { currentMessage in
++            var storeForwardInfo: StoreMessageForwardInfo?
++            if let forwardInfo = currentMessage.forwardInfo {
++                storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
++            }
++            var attributes = currentMessage.attributes.filter {
++                !isViewTimer($0) && !($0 is ReplyMarkupMessageAttribute)
++            }
++            attributes.append(RafGramDeletedMessageAttribute(deletedAt: deletedAt))
++            return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
++        })
++        return true
++    }
++
++    // MARK: - Proactive media retention (fetch -> encrypted vault)
++
++    private static let retainLock = NSLock()
++    private static var retainDisposables: [String: [Disposable]] = [:]
++    private static var retainTimeouts: [String: DispatchWorkItem] = [:]
++
++    private struct RetainTarget {
++        let media: Media
++        let resource: MediaResource
++        let knownBytes: Int64?
++        let fileExtension: String
++        let contentType: MediaResourceUserContentType
++    }
++
++    private static func retainTarget(for message: Message) -> RetainTarget? {
++        for media in message.media {
++            if let image = media as? TelegramMediaImage {
++                // Largest representation; its byte size is unknown until
++                // fetched, so the vault write re-checks the cap.
++                let largest = image.representations.max {
++                    Int64($0.dimensions.width) * Int64($0.dimensions.height)
++                        < Int64($1.dimensions.width) * Int64($1.dimensions.height)
++                }
++                if let largest {
++                    return RetainTarget(media: image, resource: largest.resource,
++                                        knownBytes: largest.resource.size,
++                                        fileExtension: "jpg", contentType: .image)
++                }
++            } else if let file = media as? TelegramMediaFile {
++                if file.isSticker || file.isAnimatedSticker || file.isCustomEmoji {
++                    continue
++                }
++                return RetainTarget(media: file, resource: file.resource,
++                                    knownBytes: file.size ?? file.resource.size,
++                                    fileExtension: RafGramWave2Media.fileExtension(mimeType: file.mimeType, fileName: file.fileName),
++                                    contentType: MediaResourceUserContentType(file: file))
++            }
++            // Webpages, polls, paid content and everything else: not retained.
++        }
++        return nil
++    }
++
++    /// Starts a proactive fetch of the message's media into the vault,
++    /// subject to the size policy. Safe to call inside a transaction: the
++    /// fetch itself starts asynchronously after the transaction commits.
++    static func retain(message: Message, kind: RafGramWave2Kind, mediaBox: MediaBox) {
++        let peerId = message.id.peerId
++        guard isEligible(peerId: peerId, incoming: message.flags.contains(.Incoming), media: message.media),
++              let target = retainTarget(for: message),
++              RafGramWave2Media.decision(kind: kind, knownBytes: target.knownBytes,
++                                         isSecretChat: false) == .retain,
++              RafGramWave2Media.beginCapture(peerId: peerId.toInt64(), messageId: message.id.id, kind: kind)
++        else { return }
++
++        let key = "\(peerId.toInt64()):\(message.id.id):\(kind.rawValue)"
++        let text = message.text
++        let messageId = message.id
++        let reference = MediaResourceReference.media(
++            media: AnyMediaReference.message(message: MessageReference(message), media: target.media),
++            resource: target.resource)
++
++        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
++            let finish: () -> Void = {
++                retainLock.lock()
++                let disposables = retainDisposables.removeValue(forKey: key) ?? []
++                let timeout = retainTimeouts.removeValue(forKey: key)
++                retainLock.unlock()
++                timeout?.cancel()
++                disposables.forEach { $0.dispose() }
++                RafGramWave2Media.endCapture(peerId: peerId.toInt64(), messageId: messageId.id, kind: kind)
++            }
++            // A fetch that never completes must not hold its slot forever.
++            let timeout = DispatchWorkItem { finish() }
++            retainLock.lock()
++            retainTimeouts[key] = timeout
++            retainLock.unlock()
++            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 600, execute: timeout)
++
++            let fetchDisposable = fetchedMediaResource(
++                mediaBox: mediaBox, userLocation: .peer(peerId),
++                userContentType: target.contentType, reference: reference,
++                continueInBackground: true
++            ).start(error: { _ in finish() })
++            let dataDisposable = mediaBox.resourceData(
++                target.resource, option: .complete(waitUntilFetchStatus: true)
++            ).start(next: { data in
++                if data.complete {
++                    if let bytes = data.read() {
++                        RafGramWave2Media.capture(peerId: peerId.toInt64(), messageId: messageId.id,
++                                                  kind: kind, text: text, data: bytes,
++                                                  fileExtension: target.fileExtension)
++                    }
++                    finish()
++                } else if data.size > RafGramWave2Policy.current.maxItemBytes(for: kind) {
++                    // Unknown-size download already over the cap: stop early
++                    // instead of fetching the rest just to drop it.
++                    finish()
++                }
++            })
++            retainLock.lock()
++            if retainTimeouts[key] != nil {
++                retainDisposables[key] = [fetchDisposable, dataDisposable]
++                retainLock.unlock()
++            } else {
++                // Finished synchronously before registration.
++                retainLock.unlock()
++                fetchDisposable.dispose()
++                dataDisposable.dispose()
++            }
++        }
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/Account/AccountManager.swift b/submodules/TelegramCore/Sources/Account/AccountManager.swift
+--- a/submodules/TelegramCore/Sources/Account/AccountManager.swift
++++ b/submodules/TelegramCore/Sources/Account/AccountManager.swift
+@@ -140,6 +140,7 @@
+     declareEncodable(SourceReferenceMessageAttribute.self, f: { SourceReferenceMessageAttribute(decoder: $0) })
+     declareEncodable(SourceAuthorInfoMessageAttribute.self, f: { SourceAuthorInfoMessageAttribute(decoder: $0) })
+     declareEncodable(EditedMessageAttribute.self, f: { EditedMessageAttribute(decoder: $0) })
++    declareEncodable(RafGramDeletedMessageAttribute.self, f: { RafGramDeletedMessageAttribute(decoder: $0) })
+     declareEncodable(ReplyMarkupMessageAttribute.self, f: { ReplyMarkupMessageAttribute(decoder: $0) })
+     declareEncodable(OutgoingChatContextResultMessageAttribute.self, f: { OutgoingChatContextResultMessageAttribute(decoder: $0) })
+     declareEncodable(HttpReferenceMediaResource.self, f: { HttpReferenceMediaResource(decoder: $0) })
+diff --git a/submodules/TelegramCore/Sources/Utils/MessageUtils.swift b/submodules/TelegramCore/Sources/Utils/MessageUtils.swift
+--- a/submodules/TelegramCore/Sources/Utils/MessageUtils.swift
++++ b/submodules/TelegramCore/Sources/Utils/MessageUtils.swift
+@@ -1,6 +1,7 @@
+ import Foundation
+ import Postbox
+ internal import TelegramApi
++import RafGramKit
+ 
+ public extension MessageFlags {
+     var isSending: Bool {
+@@ -560,6 +561,15 @@
+     }
+     
+     func isCopyProtected() -> Bool {
++        // RafGram save-restricted: lift copy protection locally (copy, save
++        // to Photos, forward UI, screenshot capture protection all read this
++        // gate). Secret chats are never lifted. The server may still refuse
++        // a forward of noforwards content; the vault copy captured on
++        // arrival (RafGramWave2Hooks) is the guaranteed save.
++        if RafGramStore.shared.isOn(.saveRestricted),
++           self.id.peerId.namespace != Namespaces.Peer.SecretChat {
++            return false
++        }
+         if self.flags.contains(.CopyProtected) {
+             return true
+         } else if let group = self.peers[self.id.peerId] as? TelegramGroup, group.flags.contains(.copyProtectionEnabled) {
+diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
+--- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
++++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
+@@ -11,6 +11,10 @@
+ /// delivery reports.
+ extension ReplayContext {
+     func applyAddMessages(_ messages: [StoreMessage], _ location: AddMessagesLocation) {
++        // RafGram Wave 2: bind the account scope, then decide proactive
++        // retention before view-once timers are stripped below.
++        RafGramWave2Hooks.bindAccount(accountPeerId)
++        let rafGramRetainKinds = RafGramWave2Hooks.retainKinds(for: messages, location: location)
+         let atTheTop = location == .UpperHistoryBlock || location == .InOrder
+         if atTheTop {
+             for message in messages {
+@@ -69,7 +73,7 @@
+             }
+         }
+ 
+-        var messages = messages
++        var messages = messages.map { RafGramWave2Hooks.strippingViewOnceTimer($0) }
+ 
+         if atTheTop {
+             // A stored draft's row goes to the first message by its author that replaces it, once per replay
+@@ -130,6 +134,17 @@
+         }
+ 
+         let _ = transaction.addMessages(messages, location: location)
++        // RafGram Wave 2: proactive media retention into the encrypted
++        // vault (size policy in RafGramWave2Media). Fetch starts async.
++        if atTheTop && (!rafGramRetainKinds.isEmpty || RafGramStore.shared.isOn(.saveRestricted)) {
++            for message in messages {
++                guard case let .Id(id) = message.id,
++                      let stored = transaction.getMessage(id),
++                      let kind = RafGramWave2Hooks.retainKind(for: stored, preliminary: rafGramRetainKinds[id], location: location)
++                else { continue }
++                RafGramWave2Hooks.retain(message: stored, kind: kind, mediaBox: mediaBox)
++            }
++        }
+         if atTheTop {
+             for message in messages {
+                 let chatPeerId = message.id.peerId
+@@ -326,44 +341,75 @@
+     }
+     
+     func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
++        // RafGram Wave 2: with keepDeleted on, remotely deleted messages
++        // stay in place (badged «محذوفة», archived, media retained); only
++        // the rest are really deleted. Secret chats and own messages are
++        // never kept (see RafGramWave2Hooks.markDeletedInPlace).
++        RafGramWave2Hooks.bindAccount(accountPeerId)
++        let attributedIds = transaction.messageIdsForGlobalIds(ids)
++        var keptIds: Set<MessageId> = []
+         if RafGramStore.shared.isOn(.keepDeleted) {
+-            for id in transaction.messageIdsForGlobalIds(ids) where id.peerId.namespace != Namespaces.Peer.SecretChat {
+-                if let message = transaction.getMessage(id) {
+-                    RafGramStore.shared.archive(.init(peerId: id.peerId.toInt64(), messageId: id.id,
+-                                                      kind: "deleted", text: message.text))
+-                }
+-            }
+-        }
+-        // An id that names no stored message names no chat: the counters that could count it are forgotten.
+-        let attributed = transaction.messageIdsForGlobalIds(ids).count
+-        var resourceIds: [MediaResourceId] = []
+-        transaction.deleteMessagesWithGlobalIds(ids, forEachMedia: { media in
+-            addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
+-        })
+-        if !resourceIds.isEmpty {
+-            let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
+-        }
+-        deletedMessageIds.append(contentsOf: ids.map { .global($0) })
+-        if attributed < Set(ids).count {
+-            forgetMessageCountersOfUnattributedIds(transaction: transaction)
++            for id in attributedIds where RafGramWave2Hooks.markDeletedInPlace(transaction: transaction, id: id, accountPeerId: accountPeerId, mediaBox: mediaBox) {
++                keptIds.insert(id)
++            }
++        }
++        if keptIds.isEmpty {
++            // An id that names no stored message names no chat: the counters that could count it are forgotten.
++            let attributed = attributedIds.count
++            var resourceIds: [MediaResourceId] = []
++            transaction.deleteMessagesWithGlobalIds(ids, forEachMedia: { media in
++                addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
++            })
++            if !resourceIds.isEmpty {
++                let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
++            }
++            deletedMessageIds.append(contentsOf: ids.map { .global($0) })
++            if attributed < Set(ids).count {
++                forgetMessageCountersOfUnattributedIds(transaction: transaction)
++            }
++        } else {
++            let deleteIds = attributedIds.filter { !keptIds.contains($0) }
++            if !deleteIds.isEmpty {
++                var resourceIds: [MediaResourceId] = []
++                for id in deleteIds {
++                    if let message = transaction.getMessage(id) {
++                        for media in message.media {
++                            addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
++                        }
++                    }
++                }
++                _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: deleteIds, manualAddMessageThreadStatsDifference: { id, add, remove in
++                    self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
++                })
++                if !resourceIds.isEmpty {
++                    let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
++                }
++                deletedMessageIds.append(contentsOf: deleteIds.map { .messageId($0) })
++            }
++            if attributedIds.count < Set(ids).count {
++                forgetMessageCountersOfUnattributedIds(transaction: transaction)
++            }
+         }
+     }
+     
+     func applyDeleteMessages(_ ids: [MessageId]) {
+-        // RafGram: snapshot into the encrypted vault before deletion.
+-        // Secret chats are structurally excluded (namespace check).
++        // RafGram Wave 2: deleted-in-place partition (see
++        // applyDeleteMessagesWithGlobalIds). Kept messages are not
++        // reported in deletedMessageIds, so the UI does not treat them
++        // as removed.
++        RafGramWave2Hooks.bindAccount(accountPeerId)
++        var deleteIds = ids
+         if RafGramStore.shared.isOn(.keepDeleted) {
+-            for id in ids where id.peerId.namespace != Namespaces.Peer.SecretChat {
+-                if let message = transaction.getMessage(id) {
+-                    RafGramStore.shared.archive(.init(peerId: id.peerId.toInt64(), messageId: id.id,
+-                                                      kind: "deleted", text: message.text))
+-                }
+-            }
+-        }
+-        _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, manualAddMessageThreadStatsDifference: { id, add, remove in
+-            self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
+-        })
+-        deletedMessageIds.append(contentsOf: ids.map { .messageId($0) })
++            deleteIds = ids.filter {
++                !RafGramWave2Hooks.markDeletedInPlace(transaction: transaction, id: $0, accountPeerId: accountPeerId, mediaBox: mediaBox)
++            }
++        }
++        if !deleteIds.isEmpty {
++            _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: deleteIds, manualAddMessageThreadStatsDifference: { id, add, remove in
++                self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
++            })
++            deletedMessageIds.append(contentsOf: deleteIds.map { .messageId($0) })
++        }
+     }
+     
+     func applyUpdateMinAvailableMessage(_ id: MessageId) {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift
+@@ -2,6 +2,7 @@
+ import Postbox
+ internal import TelegramApi
+ import SwiftSignalKit
++import RafGramKit
+ 
+ func _internal_markMessageContentAsConsumedInteractively(postbox: Postbox, messageId: MessageId) -> Signal<Void, NoError> {
+     return postbox.transaction { transaction -> Void in
+@@ -212,7 +213,7 @@
+                                  
+                     if message.id.peerId.namespace == Namespaces.Peer.SecretChat {
+                     } else {
+-                        if attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout) {
++                        if (attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout)) && !RafGramStore.shared.isOn(.saveViewOnce) {
+                             for i in 0 ..< updatedMedia.count {
+                                 if let _ = updatedMedia[i] as? TelegramMediaImage {
+                                     updatedMedia[i] = TelegramMediaExpiredContent(data: .image)
+@@ -237,7 +238,7 @@
+                     if message.id.peerId.namespace == Namespaces.Peer.SecretChat {
+                     } else {
+                         for i in 0 ..< updatedMedia.count {
+-                            if attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout) {
++                            if (attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout)) && !RafGramStore.shared.isOn(.saveViewOnce) {
+                                 if let _ = updatedMedia[i] as? TelegramMediaImage {
+                                     updatedMedia[i] = TelegramMediaExpiredContent(data: .image)
+                                 } else if let file = updatedMedia[i] as? TelegramMediaFile {
+diff --git a/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift b/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift
+--- a/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift
+@@ -3,6 +3,7 @@
+ import SwiftSignalKit
+ internal import TelegramApi
+ import MtProtoKit
++import RafGramKit
+ 
+ private typealias SignalKitTimer = SwiftSignalKit.Timer
+ 
+@@ -82,7 +83,17 @@
+                     Logger.shared.log("Autoremove", "Performing autoremove for \(entry.messageId), isRemove: \(isRemove)")
+ 
+                     if let message = transaction.getMessage(entry.messageId) {
+-                        if message.id.peerId.namespace == Namespaces.Peer.SecretChat || isRemove {
++                        if message.id.peerId.namespace != Namespaces.Peer.SecretChat,
++                           RafGramStore.shared.isOn(.saveViewOnce), message.containsSecretMedia {
++                            // RafGram save-view-once: expiry strips the view
++                            // timer and keeps the media in place instead of
++                            // deleting the message or expiring its content.
++                            // Chat auto-delete of ordinary messages (no
++                            // secret media) is unaffected.
++                            transaction.updateMessage(message.id, update: { currentMessage in
++                                return .update(RafGramWave2Hooks.strippingViewTimers(from: currentMessage))
++                            })
++                        } else if message.id.peerId.namespace == Namespaces.Peer.SecretChat || isRemove {
+                             _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [entry.messageId])
+                         } else {
+                             transaction.updateMessage(message.id, update: { currentMessage in
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+@@ -258,5 +258,11 @@
+         }
+     }
+     
++    // RafGram deleted-in-place badge (patch 0009). Literal string: this
++    // module has no RafGramKit dependency and needs none for one badge.
++    if message.attributes.contains(where: { $0 is RafGramDeletedMessageAttribute }) {
++        dateText = "محذوفة • \(dateText)"
++    }
++
+     return dateText
+ }

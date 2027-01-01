@@ -182,6 +182,11 @@ public final class RafGramStore {
         entries().first { $0.peerId == peerId && $0.messageId == messageId }
     }
 
+    public func openMedia(fileName: String) -> Data? {
+        guard let sealed = try? Data(contentsOf: vaultDir.appendingPathComponent(fileName)) else { return nil }
+        return open(sealed)
+    }
+
     public func wipeArchive() {
         try? FileManager.default.removeItem(at: vaultDir)
     }

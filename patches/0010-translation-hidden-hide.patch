@@ -1,0 +1,440 @@
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/AdMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/AdMessages.swift
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/AdMessages.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/AdMessages.swift
+@@ -2,6 +2,7 @@
+ import Postbox
+ import SwiftSignalKit
+ internal import TelegramApi
++import RafGramKit
+ 
+ private class AdMessagesHistoryContextImpl {
+     typealias CachedMessage = SponsoredMessageEntry
+@@ -12,6 +13,7 @@
+     private let messageId: EngineMessage.Id?
+ 
+     private let maskAsSeenDisposables = DisposableDict<Data>()
++    private var rafGramFlagsObserver: NSObjectProtocol?
+ 
+     struct CachedState: Codable, PostboxCoding {
+         enum CodingKeys: String, CodingKey {
+@@ -145,7 +147,20 @@
+ 
+         self.stateValue = State(interPostInterval: nil, messages: [])
+ 
+-        if messageId == nil {
++        // RafGram hide sponsored: turning the switch on clears ads already
++        // on screen, without waiting to leave and re-enter the channel.
++        let rafGramAccountPeerId = account.peerId.toInt64()
++        self.rafGramFlagsObserver = NotificationCenter.default.addObserver(forName: .rafGramFlagsChanged, object: nil, queue: nil) { [weak self] _ in
++            guard let self else { return }
++            self.queue.async {
++                if RafGramWave2.isEnabled(.hideSponsored, accountPeerId: rafGramAccountPeerId) {
++                    self.stateValue = State(interPostInterval: nil, messages: [])
++                }
++            }
++        }
++
++        // RafGram hide sponsored: never publish cached ads either.
++        if messageId == nil && !RafGramWave2.isEnabled(.hideSponsored, accountPeerId: account.peerId.toInt64()) {
+             self.state.set(CachedState.getCached(postbox: account.postbox, peerId: peerId)
+             |> mapToSignal { cachedState -> Signal<State, NoError> in
+                 if let cachedState = cachedState, cachedState.timestamp >= Int32(Date().timeIntervalSince1970) - 5 * 60 {
+@@ -166,11 +181,20 @@
+     }
+     
+     deinit {
++        if let rafGramFlagsObserver = self.rafGramFlagsObserver {
++            NotificationCenter.default.removeObserver(rafGramFlagsObserver)
++        }
+         self.disposable.dispose()
+         self.maskAsSeenDisposables.dispose()
+     }
+     
+     func activate() {
++        // RafGram hide sponsored: no getSponsoredMessages request at all.
++        // Not marked activated, so turning the switch off can still load ads.
++        if RafGramWave2.isEnabled(.hideSponsored, accountPeerId: self.account.peerId.toInt64()) {
++            self.stateValue = State(interPostInterval: nil, messages: [])
++            return
++        }
+         if self.isActivated {
+             return
+         }
+@@ -235,6 +259,10 @@
+     }
+ 
+     func markAsSeen(opaqueId: Data) {
++        // RafGram hide sponsored: never report views for ads that were hidden.
++        if RafGramWave2.isEnabled(.hideSponsored, accountPeerId: self.account.peerId.toInt64()) {
++            return
++        }
+         let signal: Signal<Never, NoError> = self.account.network.request(Api.functions.messages.viewSponsoredMessage(randomId: Buffer(data: opaqueId)))
+         |> `catch` { _ -> Signal<Api.Bool, NoError> in
+             return .single(.boolFalse)
+@@ -244,6 +272,9 @@
+     }
+     
+     func markAction(opaqueId: Data, media: Bool, fullscreen: Bool) {
++        if RafGramWave2.isEnabled(.hideSponsored, accountPeerId: self.account.peerId.toInt64()) {
++            return
++        }
+         _internal_markAdAction(account: self.account, opaqueId: opaqueId, media: media, fullscreen: fullscreen)
+     }
+     
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/AdPeers.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/AdPeers.swift
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/AdPeers.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/AdPeers.swift
+@@ -2,6 +2,7 @@
+ import Postbox
+ import SwiftSignalKit
+ internal import TelegramApi
++import RafGramKit
+ 
+ public class AdPeer: Equatable {
+     public let opaqueId: Data
+@@ -39,6 +40,10 @@
+ }
+ 
+ func _internal_searchAdPeers(account: Account, query: String) -> Signal<[AdPeer], NoError> {
++    // RafGram hide sponsored: no sponsored peers in search, no request.
++    if RafGramWave2.isEnabled(.hideSponsored, accountPeerId: account.peerId.toInt64()) {
++        return .single([])
++    }
+     return account.network.request(Api.functions.contacts.getSponsoredPeers(q: query))
+     |> map(Optional.init)
+     |> `catch` { _ in
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Feed/FeedSponsoredMessagesContext.swift b/submodules/TelegramCore/Sources/TelegramEngine/Feed/FeedSponsoredMessagesContext.swift
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Feed/FeedSponsoredMessagesContext.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Feed/FeedSponsoredMessagesContext.swift
+@@ -3,6 +3,7 @@
+ import SwiftSignalKit
+ import MtProtoKit
+ internal import TelegramApi
++import RafGramKit
+ 
+ /// The feed whose ads `feed.getSponsoredMessages` gives: For you's with `for_you`, Added's without (layer 236).
+ public enum EngineFeedSponsoredMessagesFeed: UInt8 {
+@@ -43,6 +44,10 @@
+ /// A feed's ads from the server: the answer parsed, its peers stored. nil when the request failed (and always while the
+ /// feed API is parked).
+ private func fetchFeedSponsoredMessages(account: Account, feed: EngineFeedSponsoredMessagesFeed) -> Signal<FeedSponsoredMessagesAnswer?, NoError> {
++    // RafGram hide sponsored: feed ads answer empty, no request.
++    if RafGramWave2.isEnabled(.hideSponsored, accountPeerId: account.peerId.toInt64()) {
++        return .single(FeedSponsoredMessagesAnswer(firstAfterPosts: nil, postsBetween: nil, entries: []))
++    }
+     #if TELEGRAM_NEWS_FEED_API
+     return requestFeedSponsoredMessages(feed: feed, request: { request in
+         account.network.request(request)
+@@ -247,6 +252,10 @@
+                     return Int32(Date().timeIntervalSince1970)
+                 },
+                 loadCache: {
++                    // RafGram hide sponsored: cached feed ads are not published.
++                    if RafGramWave2.isEnabled(.hideSponsored, accountPeerId: account.peerId.toInt64()) {
++                        return .single(nil)
++                    }
+                     return account.postbox.transaction { transaction -> CachedFeedSponsoredMessages? in
+                         return transaction.retrieveItemCacheEntry(id: entryId)?.get(CachedFeedSponsoredMessages.self)
+                     }
+diff --git a/submodules/TranslateUI/Sources/Translate.swift b/submodules/TranslateUI/Sources/Translate.swift
+--- a/submodules/TranslateUI/Sources/Translate.swift
++++ b/submodules/TranslateUI/Sources/Translate.swift
+@@ -8,6 +8,7 @@
+ import SwiftUI
+ import Translation
+ import Combine
++import RafGramKit
+ 
+ // Incuding at least one Objective-C class in a swift file ensures that it doesn't get stripped by the linker
+ private final class LinkHelperClass: NSObject {
+@@ -190,7 +191,16 @@
+ }
+ 
+ public func canTranslateText(context: AccountContext, text: String, showTranslate: Bool, showTranslateIfTopical: Bool = false, ignoredLanguages: [String]?) -> (canTranslate: Bool, language: String?) {
+-    guard showTranslate || showTranslateIfTopical, text.count > 0 else {
++    // RafGram translation: when its switch is on, Translate is always offered
++    // for a message with letters — regardless of the stock show-translate
++    // setting, the ignored-languages list, or the server translation config.
++    // The translation itself still runs through the existing per-message
++    // path (messages.translateText / iOS system sheet); secret chats keep
++    // their upstream exclusion in the context menu.
++    let rafGramTranslation = RafGramWave2.isEnabled(.translation, accountPeerId: context.account.peerId.toInt64())
++    let effectiveShowTranslate = showTranslate || rafGramTranslation
++    let effectiveIgnoredLanguages: [String]? = rafGramTranslation ? [] : ignoredLanguages
++    guard effectiveShowTranslate || showTranslateIfTopical, text.count > 0 else {
+         return (false, nil)
+     }
+ 
+@@ -208,15 +218,23 @@
+     default:
+         break
+     }
++    if rafGramTranslation {
++        translateButtonAvailable = true
++    }
+         
+     if #available(iOS 12.0, *) {
+         if context.sharedContext.immediateExperimentalUISettings.disableLanguageRecognition {
+             return (true, nil)
+         }
+                 
+-        let dontTranslateLanguages = effectiveIgnoredTranslationLanguages(context: context, ignoredLanguages: ignoredLanguages)
+-        
+-        return translationAvailability(text: text, showTranslate: showTranslate, showTranslateIfTopical: showTranslateIfTopical, translateButtonAvailable: translateButtonAvailable, dontTranslateLanguages: dontTranslateLanguages)
++        let dontTranslateLanguages = effectiveIgnoredTranslationLanguages(context: context, ignoredLanguages: effectiveIgnoredLanguages)
++
++        let availability = translationAvailability(text: text, showTranslate: effectiveShowTranslate, showTranslateIfTopical: showTranslateIfTopical, translateButtonAvailable: translateButtonAvailable, dontTranslateLanguages: dontTranslateLanguages)
++        if rafGramTranslation && !availability.canTranslate && text.rangeOfCharacter(from: .letters) != nil {
++            // Language detection missed (short/mixed text): still offer it.
++            return (true, availability.language)
++        }
++        return availability
+     } else {
+         return (false, nil)
+     }
+diff --git a/submodules/TranslateUI/BUILD b/submodules/TranslateUI/BUILD
+--- a/submodules/TranslateUI/BUILD
++++ b/submodules/TranslateUI/BUILD
+@@ -16,6 +16,7 @@
+         "//submodules/AsyncDisplayKit:AsyncDisplayKit",
+         "//submodules/Display:Display",
+         "//submodules/TelegramCore:TelegramCore",
++        "//RafGramKit:RafGramKit",
+         "//submodules/TelegramPresentationData:TelegramPresentationData",
+         "//submodules/AccountContext:AccountContext",
+         "//submodules/AlertUI:AlertUI",
+diff --git a/submodules/ChatListUI/BUILD b/submodules/ChatListUI/BUILD
+--- a/submodules/ChatListUI/BUILD
++++ b/submodules/ChatListUI/BUILD
+@@ -17,6 +17,7 @@
+         "//submodules/Display:Display",
+         "//submodules/Postbox:Postbox",
+         "//submodules/TelegramCore:TelegramCore",
++        "//RafGramKit:RafGramKit",
+         "//submodules/TelegramPresentationData:TelegramPresentationData",
+         "//submodules/TelegramUIPreferences:TelegramUIPreferences",
+         "//submodules/AccountContext:AccountContext",
+diff --git a/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift b/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift
+--- a/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift
+@@ -4,6 +4,7 @@
+ import TelegramPresentationData
+ import MergeLists
+ import AccountContext
++import RafGramKit
+ 
+ public enum ChatListNodeEntryId: Hashable {
+     case Header
+@@ -659,6 +660,10 @@
+             if existingPeerIds.contains(contact.peer.id) {
+                 continue
+             }
++            // RafGram hidden chats: no contact row for a hidden chat either.
++            if case .chatList = mode, RafGramWave2.shouldHideFromChatList(peerId: contact.peer.id.toInt64(), accountPeerId: accountPeerId.toInt64()) {
++                continue
++            }
+             result.append(.ContactEntry(ChatListNodeEntry.ContactEntryData(
+                 presentationData: state.presentationData,
+                 peer: contact.peer,
+@@ -727,6 +732,12 @@
+             continue loop
+         }
+         if let peerId = peerId, state.pendingRemovalItemIds.contains(ChatListNodeState.ItemId(peerId: peerId, threadId: threadId)) {
++            continue loop
++        }
++        // RafGram hidden chats: filtered from the chat list (root, archive,
++        // folders) until revealed after device authentication. Forum topic
++        // lists (threadId != nil) and pickers (mode != .chatList) are untouched.
++        if case .chatList = mode, let peerId = peerId, threadId == nil, RafGramWave2.shouldHideFromChatList(peerId: peerId.toInt64(), accountPeerId: accountPeerId.toInt64()) {
+             continue loop
+         }
+         var updatedMessages = entry.messages
+diff --git a/submodules/ChatListUI/Sources/Node/ChatListNode.swift b/submodules/ChatListUI/Sources/Node/ChatListNode.swift
+--- a/submodules/ChatListUI/Sources/Node/ChatListNode.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListNode.swift
+@@ -23,6 +23,7 @@
+ import NewSessionInfoScreen
+ import PresentationDataUtils
+ import GlobalControlPanelsContext
++import RafGramKit
+ 
+ /// A row `.peers` mode lists above the chats.
+ public enum ChatListNodeTopPeer: Equatable {
+@@ -331,6 +332,9 @@
+     public var selectedPeerMap: [EnginePeer.Id: EnginePeer]
+     public var selectedThreadIds: Set<Int64>
+     public var archiveStoryState: StoryState?
++    /// RafGram: bumped when RafGram flags/privacy sets change, so the entries
++    /// rebuild (hidden chats apply at once instead of on the next message).
++    public var rafGramRefreshToken: Int = 0
+     
+     public init(
+         presentationData: ChatListPresentationData,
+@@ -405,6 +409,9 @@
+             return false
+         }
+         if lhs.archiveStoryState != rhs.archiveStoryState {
++            return false
++        }
++        if lhs.rafGramRefreshToken != rhs.rafGramRefreshToken {
+             return false
+         }
+         return true
+@@ -1549,6 +1556,7 @@
+     /// The temporary "Show Unread" mode: only the chats of the current filter that have something unread.
+     public private(set) var isUnreadOnly: Bool = false
+     private let chatListDisposable = MetaDisposable()
++    private var rafGramFlagsObserver: NSObjectProtocol?
+     private var activityStatusesDisposable: Disposable?
+     
+     private let scrollToTopOptionPromise = Promise<ChatListGlobalScrollOption>(.none)
+@@ -1699,6 +1707,18 @@
+         self.scrollHeightTopInset = ChatListNavigationBar.searchScrollHeight
+         
+         super.init()
++
++        // RafGram: keep the shared store on this account (stories strip and
++        // wave-1 hooks read it) and rebuild entries when RafGram switches or
++        // hidden/locked sets change.
++        RafGramWave2.syncAccountKey(accountPeerId: context.account.peerId.toInt64())
++        self.rafGramFlagsObserver = NotificationCenter.default.addObserver(forName: .rafGramFlagsChanged, object: nil, queue: .main) { [weak self] _ in
++            self?.updateState { state in
++                var state = state
++                state.rafGramRefreshToken += 1
++                return state
++            }
++        }
+         
+         if case .internal = context.sharedContext.applicationBindings.appBuildType {
+             //self.useMainQueueTransactions = true
+@@ -3515,6 +3535,9 @@
+     }
+ 
+     deinit {
++        if let rafGramFlagsObserver = self.rafGramFlagsObserver {
++            NotificationCenter.default.removeObserver(rafGramFlagsObserver)
++        }
+         self.context.account.viewTracker.endMessageCounterContext(context: self.messageCounterContext)
+         self.chatListDisposable.dispose()
+         self.activityStatusesDisposable?.dispose()
+diff --git a/submodules/ChatListUI/Sources/ChatListControllerNode.swift b/submodules/ChatListUI/Sources/ChatListControllerNode.swift
+--- a/submodules/ChatListUI/Sources/ChatListControllerNode.swift
++++ b/submodules/ChatListUI/Sources/ChatListControllerNode.swift
+@@ -30,6 +30,7 @@
+ import ChatListFilterTabContainerNode
+ import GlassControls
+ import SideColumnLayout
++import RafGramKit
+ 
+ public enum ChatListContainerNodeFilter: Equatable {
+     case all
+@@ -2749,6 +2750,11 @@
+ }
+ 
+ public func shouldDisplayStoriesInChatListHeader(storySubscriptions: EngineStorySubscriptions, isHidden: Bool) -> Bool {
++    // RafGram hide stories: no stories strip (and no reserved height for it)
++    // in the chat list header. Story rings on rows/profile are untouched.
++    if RafGramStore.shared.isOn(.hideStories) {
++        return false
++    }
+     if !storySubscriptions.items.isEmpty {
+         return true
+     }
+diff --git a/submodules/ChatListUI/Sources/ChatContextMenus.swift b/submodules/ChatListUI/Sources/ChatContextMenus.swift
+--- a/submodules/ChatListUI/Sources/ChatContextMenus.swift
++++ b/submodules/ChatListUI/Sources/ChatContextMenus.swift
+@@ -16,6 +16,7 @@
+ import TelegramStringFormatting
+ import ChatTimerScreen
+ import NotificationPeerExceptionController
++import RafGramKit
+ 
+ public func archiveContextMenuItems(context: AccountContext, group: EngineChatList.Group, chatListController: ChatListMenuHost?) -> Signal<[ContextMenuItem], NoError> {
+     let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
+@@ -600,6 +601,47 @@
+                         }
+                     }
+ 
++                    // RafGram hidden chats / chat lock: long-press actions.
++                    // Adding needs no authentication; removing (unhide/unlock)
++                    // does, so the list menu cannot bypass the lock. Shown
++                    // only when the device can authenticate at all.
++                    let rafGramAccountPeerId = context.account.peerId.toInt64()
++                    let rafGramPeerId = peerId.toInt64()
++                    if peerId != context.account.peerId && RafGramWave2.canAuthenticate {
++                        if RafGramWave2.isEnabled(.hiddenChats, accountPeerId: rafGramAccountPeerId) {
++                            let rafGramIsHidden = RafGramWave2.isHidden(peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId)
++                            items.append(.action(ContextMenuActionItem(text: rafGramIsHidden ? "إظهار المحادثة (RafGram)" : "إخفاء المحادثة (RafGram)", icon: { theme in generateTintedImage(image: UIImage(bundleImageName: rafGramIsHidden ? "Chat/Context Menu/Eye" : "Chat/Context Menu/EyeLocked"), color: theme.contextMenu.primaryColor) }, action: { _, f in
++                                if rafGramIsHidden {
++                                    RafGramWave2.authenticate(reason: "إظهار محادثة مخفية") { ok in
++                                        if ok {
++                                            RafGramWave2.setHidden(false, peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId)
++                                        }
++                                        f(.default)
++                                    }
++                                } else {
++                                    RafGramWave2.setHidden(true, peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId)
++                                    f(.default)
++                                }
++                            })))
++                        }
++                        if RafGramWave2.isEnabled(.chatLock, accountPeerId: rafGramAccountPeerId) {
++                            let rafGramIsLocked = RafGramWave2.isLocked(peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId)
++                            items.append(.action(ContextMenuActionItem(text: rafGramIsLocked ? "إلغاء قفل المحادثة (RafGram)" : "قفل المحادثة (RafGram)", icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor) }, action: { _, f in
++                                if rafGramIsLocked {
++                                    RafGramWave2.authenticate(reason: "إلغاء قفل محادثة") { ok in
++                                        if ok {
++                                            RafGramWave2.setLocked(false, peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId)
++                                        }
++                                        f(.default)
++                                    }
++                                } else {
++                                    RafGramWave2.setLocked(true, peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId)
++                                    f(.default)
++                                }
++                            })))
++                        }
++                    }
++
+                     if let item = items.last, case .separator = item {
+                         items.removeLast()
+                     }
+diff --git a/submodules/TelegramUI/BUILD b/submodules/TelegramUI/BUILD
+--- a/submodules/TelegramUI/BUILD
++++ b/submodules/TelegramUI/BUILD
+@@ -90,6 +90,7 @@
+         "//submodules/Display:Display",
+         "//submodules/Postbox:Postbox",
+         "//submodules/TelegramCore:TelegramCore",
++        "//RafGramKit:RafGramKit",
+         "//submodules/WebProxyTransport:WebProxyTransport",
+         "//submodules/MtProtoKit:MtProtoKit",
+         "//submodules/TelegramPresentationData:TelegramPresentationData",
+diff --git a/submodules/TelegramUI/Sources/NavigateToChatController.swift b/submodules/TelegramUI/Sources/NavigateToChatController.swift
+--- a/submodules/TelegramUI/Sources/NavigateToChatController.swift
++++ b/submodules/TelegramUI/Sources/NavigateToChatController.swift
+@@ -20,8 +20,24 @@
+ import WallpaperGalleryScreen
+ import ChatMessageNotificationItem
+ import FaceScanScreen
++import RafGramKit
+ 
+ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {
++    // RafGram chat lock / hidden chats: normal navigation into a locked or
++    // hidden chat authenticates with the device first (5-minute session,
++    // cleared on background). Direct makeChatController callers and previews
++    // do not pass through here and are not gated.
++    let rafGramAccountPeerId = params.context.account.peerId.toInt64()
++    let rafGramPeerId = params.chatLocation.peerId.toInt64()
++    if RafGramWave2.needsAuthentication(peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId) {
++        RafGramWave2.authenticate(reason: "فتح محادثة مقفلة أو مخفية") { ok in
++            if ok {
++                RafGramWave2.markUnlocked(peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId)
++                navigateToChatControllerImpl(params)
++            }
++        }
++        return
++    }
+     if case let .peer(peer) = params.chatLocation {
+         let _ = params.context.engine.peers.ensurePeerIsLocallyAvailable(peer: peer).startStandalone()
+     }

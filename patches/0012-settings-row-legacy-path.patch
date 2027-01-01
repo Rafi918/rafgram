@@ -1,0 +1,57 @@
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD
+@@ -12,5 +12,6 @@ swift_library(
+     deps = [
+         "//submodules/UrlWhitelist",
++        "//RafGramKit:RafGramKit",
+         "//submodules/TelegramUI/Components/NavigationBarNode",
+         "//submodules/TelegramUI/Components/NavigationBarComponent",
+         "//submodules/TelegramUI/Components/NavigationExpansionTransition",
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -168,6 +168,7 @@ enum PeerInfoSettingsSection {
+     case avatar
+     case edit
+     case proxy
++    case rafgram
+     case stories
+     case savedMessages
+     case recentCalls
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+@@ -224,6 +224,9 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentationData: PresentationData, interaction: PeerInfoInteraction, isExpanded: Bool) -> [(AnyHashable, [PeerInfoScreenItem])] {
+         }
+     }
+     
++    items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 9001, text: "RafGram", icon: PresentationResourcesSettings.security, action: {
++        interaction.openSettings(.rafgram)
++    }))
+     items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 1, text: presentationData.strings.Settings_SavedMessages, icon: PresentationResourcesSettings.savedMessages, action: {
+         interaction.openSettings(.savedMessages)
+     }))
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+@@ -18,5 +18,6 @@ import InstantPageCache
+ import WalletContext
+ import UndoUI
++import RafGramKit
+ 
+ extension PeerInfoScreenNode {
+     func openSettings(section: PeerInfoSettingsSection) {
+@@ -101,6 +102,12 @@ extension PeerInfoScreenNode {
+         case .chatFolders:
+             let controller = self.context.sharedContext.makeFilterSettingsController(context: self.context, modal: false, scrollToTags: false, dismissed: nil)
+             push(controller)
++        case .rafgram:
++            RafGramStore.shared.accountKey = "\(self.context.account.peerId.toInt64())"
++            RafGramProxyWatchdog.shared.start()
++            let rafGramSettings = RafGramSettingsViewController()
++            RafGramWave2Tools.installToolsButton(on: rafGramSettings)
++            push(rafGramSettings)
+         case .notificationsAndSounds:
+             if let settings = self.data?.globalSettings {
+                 push(notificationsAndSoundsController(context: self.context, exceptionsList: settings.notificationExceptions))

@@ -1,0 +1,245 @@
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/BUILD
+index 8e91b8a..0265b85 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/BUILD
+@@ -42,6 +42,7 @@ swift_library(
+         "//submodules/TelegramUI/Components/InteractiveTextComponent",
+         "//submodules/TelegramUI/Components/ShimmeringMask",
+         "//submodules/TelegramUI/Components/StreamingTextReveal:StreamingTextReveal",
++        "//RafGramKit:RafGramKit",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift
+index 6ef950d..88fee0f 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift
+@@ -28,6 +28,7 @@ import InteractiveTextComponent
+ import ShimmeringMask
+ import StreamingTextReveal
+ import WalletContext
++import RafGramKit
+ 
+ private final class CachedChatMessageText {
+     let text: String
+@@ -692,7 +693,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
+                     constrainedSize: textConstrainedSize,
+                     alignment: .natural,
+                     // The chat's own spacing but where the host sets one (the News feed's expanded post).
+-                    lineSpacing: item.associatedData.textLineSpacing ?? 0.12,
++                    // RafGram: the user's extra line spacing (points, in
++                    // font prefs) is added on top of the native factor.
++                    lineSpacing: RafGramLineSpacing.factor(base: item.associatedData.textLineSpacing ?? 0.12),
+                     cutout: nil,
+                     insets: textInsets,
+                     lineColor: messageTheme.accentControlColor,
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/BUILD b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/BUILD
+index d9ed202..d58b21f 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/BUILD
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/BUILD
+@@ -64,6 +64,7 @@ swift_library(
+         "//submodules/InstantPageCache",
+         "//submodules/TelegramUI/Components/Settings/SettingsModel",
+         "//RafGramKit:RafGramKit",
++        "//submodules/Postbox:Postbox",
+         "//submodules/TelegramUI/Components/MessageWidget/MessageWidget",
+         "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetStorage",
+         "//submodules/TelegramUI/Components/Chat/ChatMessageWidgetBubbleContentNode",
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+index c36fbc3..e65601b 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+@@ -21,6 +21,7 @@ import UndoUI
+ import PeerNameColorScreen
+ import SettingsModel
+ import RafGramKit
++import Postbox
+ 
+ /// Where a Settings row (or one of its actions) goes: today's `PeerInfoSettingsSection` (`PeerInfoScreen.swift`), for
+ /// the Settings tab.
+@@ -211,7 +212,102 @@ extension SettingsScreen {
+         case .rafgram:
+             RafGramStore.shared.accountKey = "\(context.account.peerId.toInt64())"
+             context.account.network.rafGramStartWatchdog(accountManager: context.sharedContext.accountManager)
+-            self.navigationController?.pushViewController(RafGramSettingsViewController(), animated: true)
++            // RafGram Wave 2 tools: wire the local super-search to the
++            // on-device Postbox FTS index (no server search) and the
++            // download manager to the real MediaBox fetch path.
++            RafGramSuperSearch.shared.localMessageProvider = { variants, completion in
++                let _ = (context.account.postbox.transaction { transaction -> [RafGramSearchHit] in
++                    var seen: Set<String> = []
++                    var hits: [RafGramSearchHit] = []
++                    for variant in variants {
++                        for message in transaction.searchMessages(peerId: nil, query: variant, tags: nil) {
++                            let key = "\(message.id.peerId.toInt64()):\(message.id.id)"
++                            if seen.contains(key) {
++                                continue
++                            }
++                            seen.insert(key)
++                            hits.append(RafGramSearchHit(
++                                peerId: message.id.peerId.toInt64(),
++                                messageId: message.id.id,
++                                peerTitle: message.peers[message.id.peerId]?.debugDisplayTitle ?? "محادثة",
++                                text: message.text,
++                                timestamp: message.timestamp,
++                                kind: "message"))
++                        }
++                    }
++                    return hits
++                } |> deliverOnMainQueue).startStandalone(next: { hits in
++                    completion(hits)
++                })
++            }
++            RafGramDownloads.shared.telegramExecutor = { item, progress, completion in
++                guard case let .telegram(peerId, messageId) = item.source else {
++                    completion(nil, "مصدر تنزيل غير معروف")
++                    return {}
++                }
++                let disposables = DisposableSet()
++                var finished = false
++                let lookup = (context.account.postbox.transaction { transaction -> Message? in
++                    transaction.getMessage(MessageId(peerId: PeerId(peerId), namespace: Namespaces.Message.Cloud, id: messageId))
++                } |> deliverOnMainQueue).startStandalone(next: { message in
++                    guard let message = message else {
++                        if !finished {
++                            finished = true
++                            completion(nil, "الرسالة غير موجودة على هذا الجهاز")
++                        }
++                        return
++                    }
++                    var resource: MediaResource?
++                    var reference: MediaResourceReference?
++                    var totalBytes: Int64 = 0
++                    for media in message.media {
++                        if let file = media as? TelegramMediaFile {
++                            resource = file.resource
++                            totalBytes = file.size ?? 0
++                            reference = AnyMediaReference.message(message: MessageReference(message), media: file).resourceReference(file.resource)
++                            break
++                        } else if let image = media as? TelegramMediaImage,
++                                  let representation = largestImageRepresentation(image.representations) {
++                            resource = representation.resource
++                            reference = AnyMediaReference.message(message: MessageReference(message), media: image).resourceReference(representation.resource)
++                            break
++                        }
++                    }
++                    guard let resource = resource, let reference = reference else {
++                        if !finished {
++                            finished = true
++                            completion(nil, "لا وسائط قابلة للتنزيل في هذه الرسالة")
++                        }
++                        return
++                    }
++                    let mediaBox = context.account.postbox.mediaBox
++                    disposables.add(mediaBox.resourceStatus(resource).startStandalone(next: { status in
++                        switch status {
++                        case .Local:
++                            if !finished {
++                                finished = true
++                                progress(1.0, totalBytes, totalBytes)
++                                completion(mediaBox.completedResourcePath(resource), nil)
++                            }
++                        case let .Fetching(_, fraction), let .Remote(fraction), let .Paused(fraction):
++                            progress(Double(fraction), Int64(Double(totalBytes) * Double(fraction)), totalBytes)
++                        }
++                    }))
++                    disposables.add(fetchedMediaResource(mediaBox: mediaBox, userLocation: .other, userContentType: .other, reference: reference).startStandalone(error: { _ in
++                        if !finished {
++                            finished = true
++                            completion(nil, "تعذّر جلب الوسائط من الخادم")
++                        }
++                    }))
++                })
++                disposables.add(lookup)
++                return {
++                    disposables.dispose()
++                }
++            }
++            let rafGramSettings = RafGramSettingsViewController()
++            RafGramWave2Tools.installToolsButton(on: rafGramSettings)
++            self.navigationController?.pushViewController(rafGramSettings, animated: true)
+         case .dataAndStorage:
+             self.trimPush(dataAndStorageController(context: context))
+         case .appearance:
+diff --git a/submodules/WallpaperBackgroundNode/BUILD b/submodules/WallpaperBackgroundNode/BUILD
+index ccba786..50a44e8 100644
+--- a/submodules/WallpaperBackgroundNode/BUILD
++++ b/submodules/WallpaperBackgroundNode/BUILD
+@@ -71,6 +71,7 @@ swift_library(
+         "//submodules/TelegramUI/Components/EdgeEffect",
+         "//submodules/ComponentFlow",
+         "//submodules/Components/ComponentDisplayAdapters",
++        "//RafGramKit:RafGramKit",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/WallpaperBackgroundNode/Sources/WallpaperBackgroundNode.swift b/submodules/WallpaperBackgroundNode/Sources/WallpaperBackgroundNode.swift
+index 32043f2..54c5370 100644
+--- a/submodules/WallpaperBackgroundNode/Sources/WallpaperBackgroundNode.swift
++++ b/submodules/WallpaperBackgroundNode/Sources/WallpaperBackgroundNode.swift
+@@ -17,6 +17,7 @@ import AnimatedStickerNode
+ import TelegramAnimatedStickerNode
+ import HierarchyTrackingLayer
+ import EdgeEffect
++import RafGramKit
+ 
+ private let motionAmount: CGFloat = 32.0
+ 
+@@ -1078,6 +1079,7 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
+     private var validLayout: (CGSize, WallpaperDisplayMode)?
+     private var bubbleBackgroundSourceOutsets = UIEdgeInsets()
+     private var wallpaper: TelegramWallpaper?
++    private var rafGramWallpaperSignature: String?
+     private var starGift: StarGift?
+     private var modelRectIndex: Int32?
+     
+@@ -1309,7 +1311,8 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
+     }
+     
+     public func update(wallpaper: TelegramWallpaper, starGift: StarGift?, animated: Bool) {
+-        if self.wallpaper == wallpaper && self.starGift == starGift {
++        if self.wallpaper == wallpaper && self.starGift == starGift
++            && self.rafGramWallpaperSignature == RafGramWallpaperApply.signature() {
+             return
+         }
+         self.invalidatePatternImageGeneration()
+@@ -1499,9 +1502,38 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
+                 self.animateEvent(transition: .animated(duration: 0.7, curve: .linear), extendAnimation: false)
+             }
+         }
++        // RafGram global chat wallpaper (photo/color/gradient with blur,
++        // dim and readability guard) replaces the native background when
++        // set; kind "none" leaves the native wallpaper untouched. The
++        // signature check above re-renders when RafGram prefs change
++        // even if the upstream wallpaper value did not.
++        self.rafGramWallpaperSignature = RafGramWallpaperApply.signature()
++        let rafGramSize = self.validLayout?.0 ?? UIScreen.main.bounds.size
++        if let rafGramImage = RafGramWallpaperApply.image(size: CGSize(
++            width: max(320.0, rafGramSize.width * 2.0),
++            height: max(568.0, rafGramSize.height * 2.0))) {
++            if let gradientBackgroundNode = self.gradientBackgroundNode {
++                self.gradientBackgroundNode = nil
++                gradientBackgroundNode.removeFromSupernode()
++                gradientBackgroundNode.setPatternOverlay(layer: nil)
++                self.layer.insertSublayer(self.patternImageLayer, above: self.contentNode.layer)
++            }
++            self.patternImageLayer.isHidden = true
++            self.contentNode.backgroundColor = nil
++            self.contentNode.contents = rafGramImage.cgImage
++            self.contentNode.isHidden = false
++            self.blurredBackgroundContents = generateBlurredContents(image: rafGramImage, dimColor: nil)
++            self.wallpaperDisposable.set(nil)
++            self.motionEnabled = false
++            self.updateContentStats(WallpaperContentStats(
++                isDark: calculateWallpaperBrightness(from: rafGramImage) <= 0.55,
++                isSaturated: calculateWallpaperSaturation(from: rafGramImage) > 0.35))
++            self._isReady.set(true)
++        }
++
+         self.updateBubbles()
+         self.updateDimming()
+-        
++
+         for edgeEffectNode in self.edgeEffectNodes {
+             if let edgeEffectNode = edgeEffectNode.value {
+                 edgeEffectNode.updateContents()
