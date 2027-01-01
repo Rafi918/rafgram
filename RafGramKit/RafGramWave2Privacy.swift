@@ -28,10 +28,10 @@ public enum RafGramWave2 {
 
     // MARK: - Feature flags (per account, independent of RafGramStore.accountKey)
 
-    /// Reads a feature switch for a specific account. RafGramStore.accountKey
-    /// is only set when the RafGram settings screen opens, so hooks that know
-    /// their account must not rely on it; this mirrors RafGramStore's storage
-    /// format ("rafgram.<accountPeerId>.<feature>") exactly.
+    /// Reads a feature switch for a specific account. Hooks that know
+    /// their account must not rely on the shared accountKey (it follows
+    /// the primary account); this mirrors RafGramStore's storage format
+    /// ("rafgram.<accountPeerId>.<feature>") exactly.
     public static func isEnabled(_ feature: RafGramFeature, accountPeerId: Int64) -> Bool {
         let defaults = UserDefaults(suiteName: "group.me.devrafi.rafgram") ?? .standard
         let key = "rafgram.\(accountPeerId).\(feature.rawValue)"
@@ -44,10 +44,7 @@ public enum RafGramWave2 {
     /// Keeps RafGramStore.accountKey in step with the account on screen, for
     /// the hooks that can only read the shared store (stories strip, wave 1).
     public static func syncAccountKey(accountPeerId: Int64) {
-        let key = "\(accountPeerId)"
-        if RafGramStore.shared.accountKey != key {
-            RafGramStore.shared.accountKey = key
-        }
+        RafGramStore.shared.syncAccount(peerId: accountPeerId)
     }
 
     // MARK: - Hidden / locked sets (encrypted at rest, per account)

@@ -138,11 +138,15 @@ public final class RafGramSuperSearch {
     public static let shared = RafGramSuperSearch()
     private init() {}
 
-    /// Injected by patch 0011: runs the variants against the on-device
-    /// Postbox FTS index (all local chats, secret chats included by
-    /// Postbox itself) and returns raw hits. Nil until Settings opened
-    /// once; archive search below works regardless.
+    /// Injected by the TelegramCore helper (patch 0012): runs the variants
+    /// against the on-device Postbox FTS index, secret chats excluded by
+    /// the helper, capped there and again here. Wired at account
+    /// activation, not only when Settings opens. Archive search below
+    /// works regardless.
     public var localMessageProvider: (([String], @escaping ([RafGramSearchHit]) -> Void) -> Void)?
+
+    /// Hard cap on hits handed to the UI, whatever the provider returns.
+    public static let maxHits = 300
 
     public enum Scope: String, CaseIterable {
         case all, messages, deleted, edited
@@ -184,7 +188,9 @@ public final class RafGramSuperSearch {
 
         func finish(_ messageHits: [RafGramSearchHit]) {
             var byKey: [String: RafGramSearchHit] = [:]
-            for var hit in messageHits + archiveHits {
+            // Bounded work even if a provider returns an unbounded list;
+            // archive hits are already local and scored above.
+            for var hit in Array(messageHits.prefix(1000)) + archiveHits {
                 if hit.score == 0 {
                     hit.score = RafGramArabic.score(query: trimmed, candidate: hit.text)
                 }
@@ -196,7 +202,7 @@ public final class RafGramSuperSearch {
             let sorted = byKey.values.sorted {
                 $0.score != $1.score ? $0.score > $1.score : $0.timestamp > $1.timestamp
             }
-            DispatchQueue.main.async { completion(Array(sorted.prefix(300))) }
+            DispatchQueue.main.async { completion(Array(sorted.prefix(RafGramSuperSearch.maxHits))) }
         }
 
         guard scope == .all || scope == .messages, let provider = localMessageProvider else {
@@ -271,7 +277,22 @@ public final class RafGramDownloads: NSObject {
     /// partial file, so resuming continues where it stopped.
     public var telegramExecutor: ((RafGramDownloadItem,
                                    @escaping (Double, Int64, Int64) -> Void,
-                                   @escaping (String?, String?) -> Void) -> (() -> Void))?
+                                   @escaping (String?, String?) -> Void) -> (() -> Void))? {
+        didSet {
+            // Queued Telegram items may have been waiting for the executor
+            // (relaunch / account activation): pump as soon as it lands.
+            if telegramExecutor != nil {
+                pump()
+            }
+        }
+    }
+
+    /// Called when an account becomes active / the queue should resume:
+    /// items left active at relaunch come back paused (init), queued
+    /// items start now that an executor may exist.
+    public func activate() {
+        pump()
+    }
 
     public private(set) var items: [RafGramDownloadItem] = []
     public var caps: RafGramDownloadCaps {
@@ -755,12 +776,21 @@ public final class RafGramReminders {
     }
 
     /// Schedules a real local notification. Asks for permission on first
-    /// use; completion reports whether it was actually scheduled.
+    /// use; the reminder is stored only when scheduling actually
+    /// succeeded, so a denied permission or a past date never leaves a
+    /// dead entry that looks armed. Completion reports the outcome.
     public func add(_ reminder: RafGramReminder, completion: @escaping (Bool) -> Void) {
-        var list = all
-        list.append(reminder)
-        all = list
-        schedule(reminder, completion: completion)
+        schedule(reminder) { [weak self] scheduled in
+            guard scheduled, let self = self else {
+                completion(false)
+                return
+            }
+            var list = self.all
+            list.removeAll { $0.id == reminder.id }
+            list.append(reminder)
+            self.all = list
+            completion(true)
+        }
     }
 
     public func schedule(_ reminder: RafGramReminder, completion: @escaping (Bool) -> Void) {

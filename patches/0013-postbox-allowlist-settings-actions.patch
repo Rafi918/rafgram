@@ -1,9 +1,17 @@
 diff --git a/submodules/Postbox/AllowedPostboxAccess.txt b/submodules/Postbox/AllowedPostboxAccess.txt
 --- a/submodules/Postbox/AllowedPostboxAccess.txt
 +++ b/submodules/Postbox/AllowedPostboxAccess.txt
-@@ -172,4 +172,5 @@
- submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
- submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenAvatarSetup.swift
-+submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
- submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoVisualMediaPaneNode.swift
- submodules/TelegramUI/Components/PeerSelectionController/Sources/PeerSelectionController.swift
+@@ -8,6 +8,13 @@
+ # Not checked: test sources (directories named `Tests` or ending in `Tests`), and Postbox and
+ # TelegramCore themselves. Comments and string literals do not count. Keep the entries sorted
+ # (byte order, as `LC_ALL=C sort`).
++#
++# RafGram: no entry is added here. Its search/download Postbox work lives
++# in TelegramCore (Utils/RafGramToolsWiring.swift, patch 0012), which is
++# not checked; PeerInfoScreenSettingsActions.swift and the profile
++# SettingsActions.swift never touch `.postbox` for RafGram, so listing
++# them would fail this check. This patch file keeps its old name only
++# because the overlay push cannot delete files in the same commit.
+ 
+ Telegram/NotificationService/Sources/NotificationService.swift
+ Telegram/SiriIntents/IntentHandler.swift

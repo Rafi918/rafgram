@@ -14,7 +14,7 @@ diff --git a/submodules/TelegramCore/Sources/State/SynchronizePeerReadState.swif
  
  private func pushPeerReadState(network: Network, postbox: Postbox, stateManager: AccountStateManager, peerId: PeerId, readState: PeerReadState) -> Signal<PeerReadState, PeerReadStateValidationError> {
 +    // RafGram ghost read: keep the local read mark, never tell the server.
-+    if RafGramStore.shared.isOn(.ghostRead) {
++    if RafGramStore.shared.isOn(.ghostRead, accountPeerId: stateManager.accountPeerId.toInt64()) {
 +        return .single(readState)
 +    }
      if peerId.namespace == Namespaces.Peer.SecretChat {
@@ -31,17 +31,50 @@ diff --git a/submodules/TelegramCore/Sources/State/Core/SyncCoreReadStateExecuto
  
  // The read state's machine's executors on the core path (M6a, `docs/state-sync.md`, "The core path"). A slot is a chat
  // (Postbox's synchronize-read-state table: a push of the local read state, or a validation) or a thread of one (a forum
-@@ -139,6 +140,10 @@
+@@ -129,4 +130,4 @@
+ 
+ /// A chat's push: its local read state, read now, sent once.
+-private func syncCorePeerReadPush(postbox: Postbox, network: Network, peerId: PeerId, addUpdateGroups: @escaping ([UpdateGroup]) -> Void) -> Signal<SyncCoreReadStateAnswer, NoError> {
++private func syncCorePeerReadPush(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, addUpdateGroups: @escaping ([UpdateGroup]) -> Void) -> Signal<SyncCoreReadStateAnswer, NoError> {
+     return postbox.transaction { transaction -> (Peer?, (MessageId.Namespace, PeerReadState)?) in
+@@ -139,6 +141,10 @@
              return .single(.pushed(content: SyncCoreReadStateAnswerBox(.nothing)))
          }
          let pushed = SyncCoreReadStateAnswerBox(.pushed(namespace: namespace, state: readState))
 +        // RafGram ghost read (SyncCore path): report pushed, send nothing.
-+        if RafGramStore.shared.isOn(.ghostRead) {
++        if RafGramStore.shared.isOn(.ghostRead, accountPeerId: accountPeerId.toInt64()) {
 +            return .single(.pushed(content: pushed))
 +        }
          let sent: Signal<Void, SyncCoreRequestError>
          if peerId.namespace == Namespaces.Peer.SecretChat {
              // A read date of zero (nothing read yet, or a push no read accompanied) is not one the server takes
+@@ -280,5 +285,9 @@
+ /// A thread's push of `maxId`, sent once: `messages.readSavedHistory` for a monoforum (the thread is the sub-peer),
+ /// `messages.readDiscussion` otherwise (`PendingThreadReads.swift`). A chat or sub-peer that is not stored or cannot be
+ /// named is a definite answer (the old path drops it, logged).
+-private func syncCoreThreadReadPush(postbox: Postbox, network: Network, peerId: PeerId, threadId: Int64, maxId: Int32) -> Signal<SyncCoreReadStateAnswer, NoError> {
++private func syncCoreThreadReadPush(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, threadId: Int64, maxId: Int32) -> Signal<SyncCoreReadStateAnswer, NoError> {
++    // RafGram ghost read: thread reads are not reported either.
++    if RafGramStore.shared.isOn(.ghostRead, accountPeerId: accountPeerId.toInt64()) {
++        return .single(.pushed(content: SyncCoreReadStateAnswerBox(.threadPushed(maxId: maxId))))
++    }
+     return postbox.transaction { transaction -> SyncCoreThreadReadRequest? in
+@@ -343,13 +352,13 @@
+         if let threadId = slot.threadId {
+             switch request {
+             case let .push(mark):
+-                signal = syncCoreThreadReadPush(postbox: self.postbox, network: self.network, peerId: slot.peerId, threadId: threadId, maxId: Int32(clamping: mark))
++                signal = syncCoreThreadReadPush(postbox: self.postbox, network: self.network, accountPeerId: self.accountPeerId, peerId: slot.peerId, threadId: threadId, maxId: Int32(clamping: mark))
+             case .validate:
+                 // A thread has nothing to validate (its reads are pushes only): the server is taken to have nothing,
+                 // so a queued mark above it is pushed.
+                 signal = .single(.state(mark: 0, content: SyncCoreReadStateAnswerBox(.nothing)))
+             }
+         } else {
+             switch request {
+             case .push:
+-                signal = syncCorePeerReadPush(postbox: self.postbox, network: self.network, peerId: slot.peerId, addUpdateGroups: { [weak self] groups in
++                signal = syncCorePeerReadPush(postbox: self.postbox, network: self.network, accountPeerId: self.accountPeerId, peerId: slot.peerId, addUpdateGroups: { [weak self] groups in
 diff --git a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
 --- a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
@@ -58,7 +91,7 @@ diff --git a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.s
  
  private func requestActivity(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, threadId: Int64?, activity: PeerInputActivity?) -> Signal<Void, NoError> {
 +    // RafGram ghost typing: never send typing/activity actions.
-+    if RafGramStore.shared.isOn(.ghostTyping) {
++    if RafGramStore.shared.isOn(.ghostTyping, accountPeerId: accountPeerId.toInt64()) {
 +        return .complete()
 +    }
      return postbox.transaction { transaction -> Signal<Void, NoError> in
@@ -80,10 +113,37 @@ diff --git a/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift 
      
      private func updatePresence(_ isOnline: Bool) {
 +        // RafGram ghost online: always report offline, never online.
-+        let isOnline = isOnline && !RafGramStore.shared.isOn(.ghostOnline)
++        let isOnline = isOnline && !RafGramStore.shared.isOn(.ghostOnline, accountPeerId: self.accountPeerId.toInt64())
          let request: Signal<Api.Bool, MTRpcError>
          if isOnline {
              let timer = SignalKitTimer(timeout: 30.0, repeat: false, completion: { [weak self] in
+@@ -9,5 +10,6 @@
+ 
+ private final class AccountPresenceManagerImpl {
+     private let queue: Queue
+     private let network: Network
++    private let accountPeerId: PeerId
+     let isPerformingUpdate = ValuePromise<Bool>(false, ignoreRepeated: true)
+@@ -20,6 +22,7 @@
+     private var wasOnline: Bool = false
+     
+-    init(queue: Queue, shouldKeepOnlinePresence: Signal<Bool, NoError>, network: Network) {
++    init(queue: Queue, shouldKeepOnlinePresence: Signal<Bool, NoError>, network: Network, accountPeerId: PeerId) {
+         self.queue = queue
+         self.network = network
++        self.accountPeerId = accountPeerId
+         
+@@ -79,8 +84,8 @@
+     private let impl: QueueLocalObject<AccountPresenceManagerImpl>
+     
+-    init(shouldKeepOnlinePresence: Signal<Bool, NoError>, network: Network) {
++    init(shouldKeepOnlinePresence: Signal<Bool, NoError>, network: Network, accountPeerId: PeerId) {
+         let queue = self.queue
+         self.impl = QueueLocalObject(queue: self.queue, generate: {
+-            return AccountPresenceManagerImpl(queue: queue, shouldKeepOnlinePresence: shouldKeepOnlinePresence, network: network)
++            return AccountPresenceManagerImpl(queue: queue, shouldKeepOnlinePresence: shouldKeepOnlinePresence, network: network, accountPeerId: accountPeerId)
+         })
+     }
 diff --git a/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift b/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
 --- a/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
@@ -100,9 +160,50 @@ diff --git a/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStories
  
  private func pushStoriesAreSeen(postbox: Postbox, network: Network, stateManager: AccountStateManager, peer: Peer, operation: SynchronizeViewStoriesOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
 +    // RafGram ghost stories: never report story views.
-+    if RafGramStore.shared.isOn(.ghostStories) {
++    if RafGramStore.shared.isOn(.ghostStories, accountPeerId: stateManager.accountPeerId.toInt64()) {
 +        return .complete()
 +    }
      guard let inputPeer = apiInputPeer(peer) else {
          return .complete()
      }
+diff --git a/submodules/TelegramCore/Sources/Account/Account.swift b/submodules/TelegramCore/Sources/Account/Account.swift
+--- a/submodules/TelegramCore/Sources/Account/Account.swift
++++ b/submodules/TelegramCore/Sources/Account/Account.swift
+@@ -1410,4 +1410,4 @@
+         self.contactSyncManager = ContactSyncManager(postbox: postbox, network: network, accountPeerId: peerId, stateManager: self.stateManager)
+         self.localInputActivityManager = PeerInputActivityManager()
+-        self.accountPresenceManager = AccountPresenceManager(shouldKeepOnlinePresence: self.shouldKeepOnlinePresence.get(), network: network)
++        self.accountPresenceManager = AccountPresenceManager(shouldKeepOnlinePresence: self.shouldKeepOnlinePresence.get(), network: network, accountPeerId: peerId)
+         #if os(iOS)
+diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
+--- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
++++ b/submodules/TelegramUI/Sources/SharedAccountContext.swift
+@@ -59,4 +59,5 @@
+ import ChatMessageItemImpl
+ import ChatRecentActionsController
+ import PeerInfoScreen
++import RafGramKit
+ import PeerInfoPaneNode
+@@ -939,7 +940,13 @@
+                 if primary !== self.activeAccountsValue!.primary {
+                     hadUpdates = true
+                     self.activeAccountsValue!.primary?.account.postbox.clearCaches()
+                     self.activeAccountsValue!.primary?.account.resetCachedData()
+                     self.activeAccountsValue!.primary = primary
++                    // RafGram: the shared store follows the primary account
++                    // from activation, not from first opening Settings, so
++                    // ghost/archive hooks never read the "default" account.
++                    if let primary = primary {
++                        RafGramStore.shared.syncAccount(peerId: primary.account.peerId.toInt64())
++                    }
+                 }
+                 if self.activeAccountsValue!.currentAuth?.id != authRecord?.0 {
+diff --git a/submodules/TelegramUI/BUILD b/submodules/TelegramUI/BUILD
+--- a/submodules/TelegramUI/BUILD
++++ b/submodules/TelegramUI/BUILD
+@@ -90,4 +90,5 @@
+         "//submodules/Display:Display",
+         "//submodules/Postbox:Postbox",
+         "//submodules/TelegramCore:TelegramCore",
++        "//RafGramKit:RafGramKit",
+         "//submodules/WebProxyTransport:WebProxyTransport",

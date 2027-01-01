@@ -105,9 +105,26 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Set
 @@ -210,7 +210,7 @@
              self.trimPush(context.sharedContext.makeSetupTwoFactorAuthController(context: context))
          case .rafgram:
-             RafGramStore.shared.accountKey = "\(context.account.peerId.toInt64())"
+             RafGramStore.shared.syncAccount(peerId: context.account.peerId.toInt64())
 -            RafGramProxyWatchdog.shared.start()
 +            context.account.network.rafGramStartWatchdog(accountManager: context.sharedContext.accountManager)
              self.navigationController?.pushViewController(RafGramSettingsViewController(), animated: true)
          case .dataAndStorage:
              self.trimPush(dataAndStorageController(context: context))
+diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
+--- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
++++ b/submodules/TelegramUI/Sources/SharedAccountContext.swift
+@@ -944,8 +950,13 @@
+                     self.activeAccountsValue!.primary = primary
+                     // RafGram: the shared store follows the primary account
+                     // from activation, not from first opening Settings, so
+                     // ghost/archive hooks never read the "default" account.
+                     if let primary = primary {
+                         RafGramStore.shared.syncAccount(peerId: primary.account.peerId.toInt64())
++                        // RafGram: real watchdog wiring at activation too,
++                        // not only when RafGram settings is opened.
++                        primary.account.network.rafGramStartWatchdog(accountManager: self.accountManager)
++                        // Search/download wiring + queue pump at activation.
++                        rafGramWireTools(account: primary.account)
+                     }
+                 }

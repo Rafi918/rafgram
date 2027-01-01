@@ -23,3 +23,6 @@ until the Bitrise build and secondary-account test pass.
 - 0012 RafGram row in the legacy PeerInfo settings path (device path)
 
 Status and honest limits: docs/WAVE2_AR.md.
+- 0013 no allowlist entry: RafGram Postbox work lives in TelegramCore
+  (0012 helper); file keeps its old name because the snapshot push cannot
+  delete files in the same commit. See docs/AUDIT_AR.md.

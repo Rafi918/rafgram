@@ -37,10 +37,13 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Set
 index c36fbc3..e65601b 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
-@@ -211,7 +212,9 @@ extension SettingsScreen {
+@@ -211,7 +212,12 @@ extension SettingsScreen {
          case .rafgram:
-             RafGramStore.shared.accountKey = "\(context.account.peerId.toInt64())"
+             RafGramStore.shared.syncAccount(peerId: context.account.peerId.toInt64())
              context.account.network.rafGramStartWatchdog(accountManager: context.sharedContext.accountManager)
++            // Search/download wiring lives in TelegramCore (patch 0012),
++            // which may use Postbox; this screen may not.
++            rafGramWireTools(account: context.account)
 -            self.navigationController?.pushViewController(RafGramSettingsViewController(), animated: true)
 +            let rafGramSettings = RafGramSettingsViewController()
 +            RafGramWave2Tools.installToolsButton(on: rafGramSettings)

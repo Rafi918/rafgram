@@ -2,6 +2,7 @@
 // blur + dim controls, global and per-chat, with readability guard.
 
 import UIKit
+import CoreImage
 
 public struct RafGramWallpaperPrefs: Codable, Equatable {
     public var kind: String = "none"       // none | color | gradient | photo

@@ -1,19 +1,21 @@
 diff --git a/submodules/Display/Source/Font.swift b/submodules/Display/Source/Font.swift
 --- a/submodules/Display/Source/Font.swift
 +++ b/submodules/Display/Source/Font.swift
-@@ -1,5 +1,6 @@
+@@ -1,4 +1,5 @@
  import Foundation
  import UIKit
 +import RafGramKit
  
  public struct Font {
-     public enum Design {
-@@ -160,7 +161,24 @@
+@@ -160,7 +161,31 @@
      private static let cache = Cache()
      
      public static func with(size: CGFloat, design: Design = .regular, weight: Weight = .regular, width: Width = .standard, traits: Traits = []) -> UIFont {
 -        let key = "\(size)_\(design.key)_\(weight.key)_\(width.key)_\(traits.rawValue)"
 +        // RafGram font control: always-bold / weight / size / Arabic font.
++        // fontPrefs is cached in RafGramStore (this is a hot path). The
++        // size clamp applies only when the user actually set a delta, so
++        // delta=0 keeps every upstream size exactly (tiny and huge alike).
 +        let rafPrefs = RafGramStore.shared.fontPrefs
 +        var size = size
 +        var weight = weight
@@ -22,24 +24,54 @@ diff --git a/submodules/Display/Source/Font.swift b/submodules/Display/Source/Fo
 +        } else if rafPrefs.weight > 0 && weight == .regular {
 +            weight = [.regular, .medium, .semibold, .bold, .heavy][min(4, rafPrefs.weight)]
 +        }
-+        size = max(10.0, min(34.0, size + CGFloat(rafPrefs.sizeDelta)))
-+        if !rafPrefs.arabicFont.isEmpty, design == .regular,
-+           let arabic = UIFont(name: rafPrefs.arabicFont, size: size) {
-+            if rafPrefs.alwaysBold, let bold = UIFont(name: rafPrefs.arabicFont + "-Bold", size: size) {
++        if rafPrefs.sizeDelta != 0 {
++            size = max(10.0, min(34.0, size + CGFloat(rafPrefs.sizeDelta)))
++        }
++        if !rafPrefs.arabicFont.isEmpty, design == .regular {
++            let wantsBold = rafPrefs.alwaysBold || weight == .bold || weight == .heavy || weight == .semibold
++            if wantsBold, let bold = UIFont(name: rafPrefs.arabicFont + "-Bold", size: size) {
 +                return bold
 +            }
-+            return arabic
++            if let arabic = UIFont(name: rafPrefs.arabicFont, size: size) {
++                return arabic
++            }
 +        }
 +        let key = "\(size)_\(design.key)_\(weight.key)_\(width.key)_\(traits.rawValue)_\(rafPrefs.alwaysBold)_\(rafPrefs.weight)_\(rafPrefs.sizeDelta)_\(rafPrefs.arabicFont)"
          
          if let cachedFont = self.cache.get(key) {
              return cachedFont
-@@ -289,7 +307,7 @@
-     }
-     
+@@ -289,27 +307,25 @@
      public static func regular(_ size: CGFloat) -> UIFont {
 -        return UIFont.systemFont(ofSize: size)
 +        return self.with(size: size)
      }
      
      public static func medium(_ size: CGFloat) -> UIFont {
+-        return UIFont.systemFont(ofSize: size, weight: UIFont.Weight.medium)
++        // RafGram: medium/semibold/bold/light go through with() too, so
++        // size delta, Arabic font and always-bold apply to them as well.
++        return self.with(size: size, weight: .medium)
+     }
+     
+     public static func semibold(_ size: CGFloat) -> UIFont {
+-        return UIFont.systemFont(ofSize: size, weight: UIFont.Weight.semibold)
++        return self.with(size: size, weight: .semibold)
+     }
+     
+     public static func bold(_ size: CGFloat) -> UIFont {
+-        if #available(iOS 8.2, *) {
+-            return UIFont.boldSystemFont(ofSize: size)
+-        } else {
+-            return CTFontCreateWithName("HelveticaNeue-Bold" as CFString, size, nil)
+-        }
++        return self.with(size: size, weight: .bold)
+     }
+     
+     public static func heavy(_ size: CGFloat) -> UIFont {
+         return self.with(size: size, design: .regular, weight: .heavy, traits: [])
+     }
+     
+     public static func light(_ size: CGFloat) -> UIFont {
+-        return UIFont.systemFont(ofSize: size, weight: UIFont.Weight.light)
++        return self.with(size: size, weight: .light)
+     }

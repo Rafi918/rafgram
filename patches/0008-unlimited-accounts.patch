@@ -1,15 +1,89 @@
 diff --git a/submodules/AccountUtils/Sources/AccountUtils.swift b/submodules/AccountUtils/Sources/AccountUtils.swift
 --- a/submodules/AccountUtils/Sources/AccountUtils.swift
 +++ b/submodules/AccountUtils/Sources/AccountUtils.swift
-@@ -4,8 +4,9 @@
+@@ -4,7 +4,24 @@
  import TelegramUIPreferences
  import AccountContext
  
 -public let maximumNumberOfAccounts = 3
 -public let maximumPremiumNumberOfAccounts = 4
-+// RafGram: local account cap raised (real client limit, not Premium).
-+public let maximumNumberOfAccounts = 100
-+public let maximumPremiumNumberOfAccounts = 100
++// RafGram: the local account cap follows the unlimitedAccounts switch
++// (per account, in RafGram's defaults suite). AccountUtils has no
++// RafGramKit dependency, so it reads the same keys directly; the cap
++// is raised only while some account has the switch on. The real Add
++// Account gate is settingsAddAccountLimit / the legacy .addAccount,
++// both bound to the current account's switch in patch 0008/0012.
++private var rafGramUnlimitedAccountsOn: Bool {
++    let defaults = UserDefaults(suiteName: "group.me.devrafi.rafgram") ?? .standard
++    for (key, value) in defaults.dictionaryRepresentation() {
++        if key.hasPrefix("rafgram.") && key.hasSuffix(".unlimitedAccounts"),
++           (value as? NSNumber)?.boolValue == true {
++            return true
++        }
++    }
++    return false
++}
++
++public var maximumNumberOfAccounts: Int { rafGramUnlimitedAccountsOn ? 100 : 3 }
++public var maximumPremiumNumberOfAccounts: Int { rafGramUnlimitedAccountsOn ? 100 : 4 }
  
  public func activeAccountsAndPeers(context: AccountContext, includePrimary: Bool = false) -> Signal<((AccountContext, EnginePeer)?, [(AccountContext, EnginePeer, Int32)]), NoError> {
-     let sharedContext = context.sharedContext
+diff --git a/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift b/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
+--- a/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
++++ b/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
+@@ -264,17 +270,23 @@
+ /// Today's Add Account limit (`PeerInfoScreenSettingsActions.swift`, `.addAccount`): 3 accounts, or 4 when this account
+ /// (outside the test environment) or any other non-test account is Premium; test accounts are not counted. `count` is
+ /// what the limit screen shows.
+-public func settingsAddAccountLimit(current: SettingsAccountKind, others: [SettingsAccountKind]) -> (count: Int, limit: Int, reached: Bool) {
++/// RafGram: `unlimitedAccounts` (its switch, read by the caller for the
++/// current account) raises the local cap to 100; off keeps 3/4 exactly.
++/// SettingsModel stays Foundation-only, so the switch arrives as a value.
++public func settingsAddAccountLimit(current: SettingsAccountKind, others: [SettingsAccountKind], unlimitedAccounts: Bool = false) -> (count: Int, limit: Int, reached: Bool) {
+     var limit = 3
+     if current.isPremium && !current.isTest {
+         limit = 4
+     }
+     var count = 1
+     for other in others where !other.isTest {
+         if other.isPremium {
+             limit = 4
+         }
+         count += 1
+     }
++    if unlimitedAccounts {
++        limit = 100
++    }
+     return (count, limit, count >= limit)
+ }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+@@ -353,5 +359,5 @@
+         |> deliverOnMainQueue).startStandalone(next: { accountAndPeer, accountsAndPeers in
+             let current = SettingsAccountKind(isPremium: accountAndPeer?.1.isPremium == true, isTest: context.account.testingEnvironment)
+             let others = accountsAndPeers.map { SettingsAccountKind(isPremium: $0.1.isPremium, isTest: $0.0.account.testingEnvironment) }
+-            let limit = settingsAddAccountLimit(current: current, others: others)
++            let limit = settingsAddAccountLimit(current: current, others: others, unlimitedAccounts: RafGramWave2.isEnabled(.unlimitedAccounts, accountPeerId: context.account.peerId.toInt64()))
+             if limit.reached {
+diff --git a/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift b/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift
+--- a/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift
++++ b/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift
+@@ -100,6 +100,7 @@
+     func testAdvancedRowsInTodaysOrder() {
+         var f = self.facts()
+         f.notificationsWarning = true
+         f.powerSavingOn = true
+-        XCTAssertEqual(self.rows(f, in: .advanced), [.notifications(warning: true), .privacy, .dataAndStorage, .appearance, .powerSaving(isOn: true), .language])
++        // RafGram row first (patch 0003).
++        XCTAssertEqual(self.rows(f, in: .advanced), [.rafgram, .notifications(warning: true), .privacy, .dataAndStorage, .appearance, .powerSaving(isOn: true), .language])
+     }
+@@ -118,4 +118,8 @@
+         XCTAssertEqual(settingsAddAccountLimit(current: free, others: [free, test, test]).reached, false)
+         // A test current account does not raise the limit.
+         XCTAssertEqual(settingsAddAccountLimit(current: SettingsAccountKind(isPremium: true, isTest: true), others: [free, free]).reached, true)
++        // RafGram unlimitedAccounts raises the local cap; off keeps 3/4.
++        XCTAssertEqual(settingsAddAccountLimit(current: free, others: [free, free, free, free], unlimitedAccounts: true).reached, false)
++        XCTAssertEqual(settingsAddAccountLimit(current: free, others: [free, free, free, free], unlimitedAccounts: true).limit, 100)
++        XCTAssertEqual(settingsAddAccountLimit(current: free, others: [free, free, free, free]).reached, true)
+     }

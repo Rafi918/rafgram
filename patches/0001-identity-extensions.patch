@@ -9,6 +9,18 @@ diff --git a/Telegram/BUILD b/Telegram/BUILD
                  <string>tg</string>
                  <string>tonsite</string>
                  <string>ton</string>
+@@ -641,10 +642,10 @@
+ plist_fragment(
+     name = "AppNameInfoPlist",
+     extension = "plist",
+     template =
+     """
+     <key>CFBundleDisplayName</key>
+-    <string>Telegram</string>
++    <string>RafGram</string>
+     """
+ )
+ 
 @@ -1803,11 +1804,11 @@
      <key>CFBundleDevelopmentRegion</key>
      <string>en</string>
@@ -62,3 +74,36 @@ diff --git a/Telegram/Telegram-iOS/Telegram.icon/icon.json b/Telegram/Telegram-i
                }
              }
            ],
+diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
+--- a/submodules/TelegramUI/Sources/AppDelegate.swift
++++ b/submodules/TelegramUI/Sources/AppDelegate.swift
+@@ -2719,6 +2719,17 @@
+     func handleOpenURL(_ url: URL) {
++        // RafGram: rafgram:// is an alias of tg:// (the downstream
++        // parser only knows tg://), so rafgram://proxy?...,
++        // rafgram://resolve?... etc. behave exactly like tg:// ones.
++        var url = url
++        if url.scheme?.lowercased() == "rafgram" {
++            var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
++            components?.scheme = "tg"
++            if let normalized = components?.url {
++                url = normalized
++            }
++        }
+         guard self.openUrlInProgress != url else {
+             return
+         }
+         self.openUrl(url: url)
+     }
+@@ -3209,3 +3220,11 @@
+     private var openUrlInProgress: URL?
+     private func openUrlWhenReady(accountId: AccountRecordId? = nil, url: URL, external: Bool = false) {
++        var url = url
++        if url.scheme?.lowercased() == "rafgram" {
++            var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
++            components?.scheme = "tg"
++            if let normalized = components?.url {
++                url = normalized
++            }
++        }
+         self.openUrlInProgress = url

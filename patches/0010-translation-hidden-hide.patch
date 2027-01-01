@@ -399,21 +399,10 @@ diff --git a/submodules/ChatListUI/Sources/ChatContextMenus.swift b/submodules/C
                      if let item = items.last, case .separator = item {
                          items.removeLast()
                      }
-diff --git a/submodules/TelegramUI/BUILD b/submodules/TelegramUI/BUILD
---- a/submodules/TelegramUI/BUILD
-+++ b/submodules/TelegramUI/BUILD
-@@ -90,6 +90,7 @@
-         "//submodules/Display:Display",
-         "//submodules/Postbox:Postbox",
-         "//submodules/TelegramCore:TelegramCore",
-+        "//RafGramKit:RafGramKit",
-         "//submodules/WebProxyTransport:WebProxyTransport",
-         "//submodules/MtProtoKit:MtProtoKit",
-         "//submodules/TelegramPresentationData:TelegramPresentationData",
 diff --git a/submodules/TelegramUI/Sources/NavigateToChatController.swift b/submodules/TelegramUI/Sources/NavigateToChatController.swift
 --- a/submodules/TelegramUI/Sources/NavigateToChatController.swift
 +++ b/submodules/TelegramUI/Sources/NavigateToChatController.swift
-@@ -20,8 +20,24 @@
+@@ -20,8 +20,26 @@
  import WallpaperGalleryScreen
  import ChatMessageNotificationItem
  import FaceScanScreen
@@ -425,8 +414,10 @@ diff --git a/submodules/TelegramUI/Sources/NavigateToChatController.swift b/subm
 +    // cleared on background). Direct makeChatController callers and previews
 +    // do not pass through here and are not gated.
 +    let rafGramAccountPeerId = params.context.account.peerId.toInt64()
-+    let rafGramPeerId = params.chatLocation.peerId.toInt64()
-+    if RafGramWave2.needsAuthentication(peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId) {
++    // ChatLocation.peerId is EnginePeer.Id? (nil for custom contents):
++    // never call toInt64() on it directly.
++    if let rafGramPeerId = params.chatLocation.asChatLocation.peerId?.toInt64(),
++       RafGramWave2.needsAuthentication(peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId) {
 +        RafGramWave2.authenticate(reason: "فتح محادثة مقفلة أو مخفية") { ok in
 +            if ok {
 +                RafGramWave2.markUnlocked(peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId)
@@ -438,3 +429,59 @@ diff --git a/submodules/TelegramUI/Sources/NavigateToChatController.swift b/subm
      if case let .peer(peer) = params.chatLocation {
          let _ = params.context.engine.peers.ensurePeerIsLocallyAvailable(peer: peer).startStandalone()
      }
+diff --git a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/BUILD b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/BUILD
+--- a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/BUILD
++++ b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/BUILD
+@@ -15,4 +15,5 @@
+         "//submodules/Display:Display",
+         "//submodules/ComponentFlow:ComponentFlow",
+         "//submodules/Components/ViewControllerComponent:ViewControllerComponent",
++        "//RafGramKit:RafGramKit",
+         "//submodules/Components/MultilineTextComponent:MultilineTextComponent",
+diff --git a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift
+--- a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift
++++ b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift
+@@ -19,3 +19,4 @@
+ import GlobalControlPanelsContext
+ import ArchiveInfoScreen
++import RafGramKit
+ 
+@@ -109,3 +110,5 @@
+     private var presentationDataDisposable: Disposable?
+     private var appliedPresentationData: PresentationData?
++    /// RafGram: flags/privacy observer (hidden chats, hide stories).
++    private var rafGramFlagsObserver: NSObjectProtocol?
+ 
+@@ -215,4 +216,26 @@
+         super.init(context: context, component: ChatListV2ScreenComponent(context: context, location: location, shared: shared), navigationBarAppearance: .none)
+ 
++        // RafGram: keep the shared store on this account and rebuild the
++        // rows / stories strip when RafGram switches or hidden/locked
++        // sets change. Entries already filter hidden chats through the
++        // shared chatListNodeEntriesForView; the refresh token is what
++        // makes the V2 pipeline re-run it without a new message.
++        RafGramWave2.syncAccountKey(accountPeerId: context.account.peerId.toInt64())
++        self.rafGramFlagsObserver = NotificationCenter.default.addObserver(forName: .rafGramFlagsChanged, object: nil, queue: .main) { [weak self] _ in
++            guard let self = self else { return }
++            RafGramWave2.syncAccountKey(accountPeerId: self.context.account.peerId.toInt64())
++            for pageData in self.shared.allPageData {
++                pageData.interactionHost.updateState { state in
++                    var state = state
++                    state.rafGramRefreshToken += 1
++                    return state
++                }
++            }
++            if let raw = self.shared.rawStorySubscriptions {
++                self.applyStorySubscriptions(raw)
++                self.shared.onStoriesUpdated?(.immediate)
++            }
++        }
++
+         // The Chats tab icon's long-press menu (CLC:370, `tabBarItemContextAction`).
+         self.tabBarItemContextActionType = .always
+@@ -352,2 +373,5 @@
+     deinit {
++        if let rafGramFlagsObserver = self.rafGramFlagsObserver {
++            NotificationCenter.default.removeObserver(rafGramFlagsObserver)
++        }
+         self.presentationDataDisposable?.dispose()

@@ -54,7 +54,7 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Set
              })
              self.trimPush(context.sharedContext.makeSetupTwoFactorAuthController(context: context))
 +        case .rafgram:
-+            RafGramStore.shared.accountKey = "\(context.account.peerId.toInt64())"
++            RafGramStore.shared.syncAccount(peerId: context.account.peerId.toInt64())
 +            RafGramProxyWatchdog.shared.start()
 +            self.navigationController?.pushViewController(RafGramSettingsViewController(), animated: true)
          case .dataAndStorage:

@@ -37,9 +37,14 @@ public enum RafGramProxyImport {
         guard let comps = URLComponents(string: trimmed),
               let host = comps.host?.lowercased(),
               host == "proxy" || host == "t.me" || host == "telegram.me" else { return nil }
-        let items = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).compactMap { item in
-            item.value.map { (item.name.lowercased(), $0) }
-        })
+        // First value wins: a duplicated query key in a pasted link must
+        // not crash the import (Dictionary(uniqueKeysWithValues:) traps).
+        var items: [String: String] = [:]
+        for item in comps.queryItems ?? [] {
+            if let value = item.value, items[item.name.lowercased()] == nil {
+                items[item.name.lowercased()] = value
+            }
+        }
         guard let server = items["server"], !server.isEmpty,
               let portText = items["port"], let port = Int(portText), (1...65535).contains(port),
               let secret = items["secret"], secret.count >= 16 else { return nil }

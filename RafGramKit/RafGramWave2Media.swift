@@ -132,14 +132,18 @@ public enum RafGramWave2Media {
         "\(peerId):\(messageId):\(kind.rawValue)"
     }
 
-    // MARK: - Registry (dedupe + vault byte accounting, per account)
-
-    private static var registryKey: String {
-        "rafgram.wave2.captured.\(RafGramStore.shared.accountKey)"
+    private static func flightId(peerId: Int64, messageId: Int32, kind: RafGramWave2Kind, accountKey: String) -> String {
+        "\(accountKey)|\(captureId(peerId: peerId, messageId: messageId, kind: kind))"
     }
 
-    private static func registry() -> [String: Int64] {
-        let raw = UserDefaults.standard.dictionary(forKey: registryKey) ?? [:]
+    // MARK: - Registry (dedupe + vault byte accounting, per account)
+
+    private static func registryKey(accountKey: String) -> String {
+        "rafgram.wave2.captured.\(accountKey)"
+    }
+
+    private static func registry(accountKey: String) -> [String: Int64] {
+        let raw = UserDefaults.standard.dictionary(forKey: registryKey(accountKey: accountKey)) ?? [:]
         var result: [String: Int64] = [:]
         for (key, value) in raw {
             if let number = value as? NSNumber { result[key] = number.int64Value }
@@ -147,7 +151,7 @@ public enum RafGramWave2Media {
         return result
     }
 
-    private static func saveRegistry(_ registry: [String: Int64]) {
+    private static func saveRegistry(_ registry: [String: Int64], accountKey: String) {
         // Bound the registry; dropping the oldest accounting entries only
         // weakens dedupe for very old messages, never deletes vault data.
         var registry = registry
@@ -156,33 +160,49 @@ public enum RafGramWave2Media {
                 registry.removeValue(forKey: key)
             }
         }
-        UserDefaults.standard.set(registry.mapValues { NSNumber(value: $0) }, forKey: registryKey)
+        UserDefaults.standard.set(registry.mapValues { NSNumber(value: $0) }, forKey: registryKey(accountKey: accountKey))
     }
 
-    public static func vaultBytesUsed() -> Int64 {
+    public static func vaultBytesUsed(accountKey: String = RafGramStore.shared.accountKey) -> Int64 {
         lock.lock(); defer { lock.unlock() }
-        return registry().values.reduce(0, +)
+        return registry(accountKey: accountKey).values.reduce(0, +)
     }
 
-    public static func hasCaptured(peerId: Int64, messageId: Int32, kind: RafGramWave2Kind) -> Bool {
+    public static func hasCaptured(peerId: Int64, messageId: Int32, kind: RafGramWave2Kind,
+                                   accountKey: String = RafGramStore.shared.accountKey) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return registry()[captureId(peerId: peerId, messageId: messageId, kind: kind)] != nil
+        return registry(accountKey: accountKey)[captureId(peerId: peerId, messageId: messageId, kind: kind)] != nil
+    }
+
+    /// Forget every capture record for an account (vault wipe): without
+    /// this, dedupe and the vault budget keep counting deleted files.
+    public static func clearRegistry(accountKey: String) {
+        lock.lock()
+        UserDefaults.standard.removeObject(forKey: registryKey(accountKey: accountKey))
+        inFlight = inFlight.filter { !$0.hasPrefix("\(accountKey)|") }
+        lock.unlock()
     }
 
     // MARK: - Policy decision (pure; hooks call this before any fetch)
 
+    /// `atDeletion` is a capture triggered by the deletion itself (the
+    /// message is going away now): the proactive-media switch only gates
+    /// pre-fetching ordinary media on arrival, it must never block the
+    /// at-deletion rescue copy.
     public static func decision(kind: RafGramWave2Kind, knownBytes: Int64?,
                                 isSecretChat: Bool,
+                                atDeletion: Bool = false,
+                                accountKey: String = RafGramStore.shared.accountKey,
                                 policy: RafGramWave2Policy = .current) -> RafGramWave2Decision {
         if isSecretChat { return .skip(reason: "secret-chat") }
-        if !RafGramStore.shared.isOn(kind.feature) { return .skip(reason: "feature-off") }
-        if kind == .deleted && !policy.proactiveDeletedMedia {
+        if !RafGramStore.shared.isOn(kind.feature, accountKey: accountKey) { return .skip(reason: "feature-off") }
+        if kind == .deleted && !atDeletion && !policy.proactiveDeletedMedia {
             return .skip(reason: "proactive-deleted-off")
         }
         if let knownBytes {
             if knownBytes <= 0 { return .skip(reason: "empty") }
             if knownBytes > policy.maxItemBytes(for: kind) { return .skip(reason: "over-item-cap") }
-            if vaultBytesUsed() + knownBytes > policy.maxVaultBytes {
+            if vaultBytesUsed(accountKey: accountKey) + knownBytes > policy.maxVaultBytes {
                 return .skip(reason: "over-vault-cap")
             }
         }
@@ -193,18 +213,21 @@ public enum RafGramWave2Media {
     /// already captured or in flight, or when the concurrency cap is full
     /// (skip, never queue). Every true must be paired with endCapture.
     public static func beginCapture(peerId: Int64, messageId: Int32, kind: RafGramWave2Kind,
+                                    accountKey: String = RafGramStore.shared.accountKey,
                                     policy: RafGramWave2Policy = .current) -> Bool {
         let id = captureId(peerId: peerId, messageId: messageId, kind: kind)
+        let flight = flightId(peerId: peerId, messageId: messageId, kind: kind, accountKey: accountKey)
         lock.lock(); defer { lock.unlock() }
-        if registry()[id] != nil || inFlight.contains(id) { return false }
+        if registry(accountKey: accountKey)[id] != nil || inFlight.contains(flight) { return false }
         if inFlight.count >= max(1, policy.maxConcurrentCaptures) { return false }
-        inFlight.insert(id)
+        inFlight.insert(flight)
         return true
     }
 
-    public static func endCapture(peerId: Int64, messageId: Int32, kind: RafGramWave2Kind) {
+    public static func endCapture(peerId: Int64, messageId: Int32, kind: RafGramWave2Kind,
+                                  accountKey: String = RafGramStore.shared.accountKey) {
         lock.lock()
-        inFlight.remove(captureId(peerId: peerId, messageId: messageId, kind: kind))
+        inFlight.remove(flightId(peerId: peerId, messageId: messageId, kind: kind, accountKey: accountKey))
         lock.unlock()
     }
 
@@ -217,26 +240,28 @@ public enum RafGramWave2Media {
     @discardableResult
     public static func capture(peerId: Int64, messageId: Int32, kind: RafGramWave2Kind,
                                text: String, data: Data, fileExtension: String,
+                               accountKey: String = RafGramStore.shared.accountKey,
                                policy: RafGramWave2Policy = .current) -> Bool {
         let bytes = Int64(data.count)
         guard bytes > 0, bytes <= policy.maxItemBytes(for: kind) else { return false }
         lock.lock()
-        let overVault = registry().values.reduce(0, +) + bytes > policy.maxVaultBytes
+        let overVault = registry(accountKey: accountKey).values.reduce(0, +) + bytes > policy.maxVaultBytes
         lock.unlock()
         guard !overVault else { return false }
 
         let ext = sanitizedExtension(fileExtension)
         let name = "\(peerId)_\(messageId)_\(kind.rawValue).\(ext).media"
-        guard let mediaFileName = RafGramStore.shared.archiveMedia(data, name: name) else {
+        guard let mediaFileName = RafGramStore.shared.archiveMedia(data, name: name, accountKey: accountKey) else {
             return false
         }
         RafGramStore.shared.archive(.init(peerId: peerId, messageId: messageId,
                                           kind: kind.archiveKind, text: text,
-                                          mediaFileName: mediaFileName))
+                                          mediaFileName: mediaFileName),
+                                    accountKey: accountKey)
         lock.lock()
-        var registry = registry()
+        var registry = self.registry(accountKey: accountKey)
         registry[captureId(peerId: peerId, messageId: messageId, kind: kind)] = bytes
-        saveRegistry(registry)
+        saveRegistry(registry, accountKey: accountKey)
         lock.unlock()
         return true
     }

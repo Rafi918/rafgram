@@ -68,11 +68,30 @@ public final class RafGramStore {
     public static let shared = RafGramStore()
     private let defaults: UserDefaults
     private let lock = NSLock()
+    /// Cached font prefs: Font.with reads these for every font lookup, so
+    /// decoding JSON from UserDefaults each time is far too hot.
+    fileprivate var cachedFontPrefs: RafGramFontPrefs?
+    fileprivate let fontPrefsLock = NSLock()
 
-    /// Account key is set by the app when an account becomes active;
-    /// flags and archive are scoped per account.
+    /// Account key is synced by the app when an account becomes primary
+    /// (SharedAccountContext, patch 0004) and again when RafGram settings
+    /// or the chat list opens; flags and archive are scoped per account.
+    /// Hooks that know their account pass its peer id explicitly instead
+    /// of relying on this shared value (multi-account background work).
     public var accountKey: String = "default" {
-        didSet { NotificationCenter.default.post(name: .rafGramAccountChanged, object: nil) }
+        didSet {
+            if oldValue != accountKey {
+                NotificationCenter.default.post(name: .rafGramAccountChanged, object: nil)
+            }
+        }
+    }
+
+    /// Point the shared store at an account (no-op when already there).
+    public func syncAccount(peerId: Int64) {
+        let key = "\(peerId)"
+        if accountKey != key {
+            accountKey = key
+        }
     }
 
     private init() {
@@ -80,18 +99,27 @@ public final class RafGramStore {
         self.defaults = UserDefaults(suiteName: "group.me.devrafi.rafgram") ?? .standard
     }
 
-    private func key(_ feature: RafGramFeature) -> String {
+    private func key(_ feature: RafGramFeature, accountKey: String) -> String {
         "rafgram.\(accountKey).\(feature.rawValue)"
     }
 
     public func isOn(_ feature: RafGramFeature) -> Bool {
+        isOn(feature, accountKey: accountKey)
+    }
+
+    /// Flag for a specific account, independent of the shared accountKey.
+    public func isOn(_ feature: RafGramFeature, accountPeerId: Int64) -> Bool {
+        isOn(feature, accountKey: "\(accountPeerId)")
+    }
+
+    public func isOn(_ feature: RafGramFeature, accountKey: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        if defaults.object(forKey: key(feature)) == nil { return feature.defaultOn }
-        return defaults.bool(forKey: key(feature))
+        if defaults.object(forKey: key(feature, accountKey: accountKey)) == nil { return feature.defaultOn }
+        return defaults.bool(forKey: key(feature, accountKey: accountKey))
     }
 
     public func set(_ feature: RafGramFeature, on: Bool) {
-        lock.lock(); defaults.set(on, forKey: key(feature)); lock.unlock()
+        lock.lock(); defaults.set(on, forKey: key(feature, accountKey: accountKey)); lock.unlock()
         NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
     }
 
@@ -115,7 +143,7 @@ public final class RafGramStore {
         }
     }
 
-    private var vaultDir: URL {
+    private func vaultDir(accountKey: String) -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("RafGramVault/\(accountKey)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
@@ -123,7 +151,7 @@ public final class RafGramStore {
         return dir
     }
 
-    private func vaultKey() -> SymmetricKey {
+    private func vaultKey(accountKey: String) -> SymmetricKey {
         let tag = "me.devrafi.rafgram.vault.\(accountKey)"
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrAccount as String: tag,
@@ -143,36 +171,63 @@ public final class RafGramStore {
         return key
     }
 
-    private func seal(_ data: Data) -> Data? {
-        guard let box = try? AES.GCM.seal(data, using: vaultKey()) else { return nil }
+    private func seal(_ data: Data, accountKey: String) -> Data? {
+        guard let box = try? AES.GCM.seal(data, using: vaultKey(accountKey: accountKey)) else { return nil }
         return box.combined
     }
 
-    private func open(_ data: Data) -> Data? {
+    private func open(_ data: Data, accountKey: String) -> Data? {
         guard let box = try? AES.GCM.SealedBox(combined: data) else { return nil }
-        return try? AES.GCM.open(box, using: vaultKey())
+        return try? AES.GCM.open(box, using: vaultKey(accountKey: accountKey))
     }
 
     public func archive(_ entry: ArchiveEntry) {
-        guard let json = try? JSONEncoder().encode(entry), let sealed = seal(json) else { return }
+        archive(entry, accountKey: accountKey)
+    }
+
+    /// Archive into a specific account's vault, whatever the shared
+    /// accountKey currently points at (background multi-account hooks).
+    public func archive(_ entry: ArchiveEntry, accountPeerId: Int64) {
+        archive(entry, accountKey: "\(accountPeerId)")
+    }
+
+    public func archive(_ entry: ArchiveEntry, accountKey: String) {
+        guard let json = try? JSONEncoder().encode(entry),
+              let sealed = seal(json, accountKey: accountKey) else { return }
         let name = entry.id.replacingOccurrences(of: ":", with: "_") + ".vault"
-        try? sealed.write(to: vaultDir.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
+        try? sealed.write(to: vaultDir(accountKey: accountKey).appendingPathComponent(name),
+                          options: [.atomic, .completeFileProtection])
     }
 
     public func archiveMedia(_ data: Data, name: String) -> String? {
-        guard let sealed = seal(data) else { return nil }
+        archiveMedia(data, name: name, accountKey: accountKey)
+    }
+
+    public func archiveMedia(_ data: Data, name: String, accountPeerId: Int64) -> String? {
+        archiveMedia(data, name: name, accountKey: "\(accountPeerId)")
+    }
+
+    public func archiveMedia(_ data: Data, name: String, accountKey: String) -> String? {
+        guard let sealed = seal(data, accountKey: accountKey) else { return nil }
         let file = name + ".vault"
         do {
-            try sealed.write(to: vaultDir.appendingPathComponent(file), options: [.atomic, .completeFileProtection])
+            try sealed.write(to: vaultDir(accountKey: accountKey).appendingPathComponent(file),
+                             options: [.atomic, .completeFileProtection])
             return file
         } catch { return nil }
     }
 
     public func entries() -> [ArchiveEntry] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: vaultDir, includingPropertiesForKeys: nil)) ?? []
+        entries(accountKey: accountKey)
+    }
+
+    public func entries(accountKey: String) -> [ArchiveEntry] {
+        let dir = vaultDir(accountKey: accountKey)
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "vault" && !$0.lastPathComponent.contains(".media.") }
             .compactMap { url in
-                guard let sealed = try? Data(contentsOf: url), let json = open(sealed) else { return nil }
+                guard let sealed = try? Data(contentsOf: url),
+                      let json = open(sealed, accountKey: accountKey) else { return nil }
                 return try? JSONDecoder().decode(ArchiveEntry.self, from: json)
             }
             .sorted { $0.capturedAt > $1.capturedAt }
@@ -183,12 +238,19 @@ public final class RafGramStore {
     }
 
     public func openMedia(fileName: String) -> Data? {
-        guard let sealed = try? Data(contentsOf: vaultDir.appendingPathComponent(fileName)) else { return nil }
-        return open(sealed)
+        let key = accountKey
+        guard let sealed = try? Data(contentsOf: vaultDir(accountKey: key).appendingPathComponent(fileName)) else { return nil }
+        return open(sealed, accountKey: key)
     }
 
+    /// Wipes the vault files AND the capture registry that accounts for
+    /// them, so dedupe/caps do not keep counting deleted media (a stale
+    /// registry would block re-capture and shrink the vault budget).
     public func wipeArchive() {
-        try? FileManager.default.removeItem(at: vaultDir)
+        let key = accountKey
+        try? FileManager.default.removeItem(at: vaultDir(accountKey: key))
+        RafGramWave2Media.clearRegistry(accountKey: key)
+        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
     }
 }
 
@@ -220,13 +282,28 @@ public struct RafGramFontPrefs: Codable, Equatable {
 public extension RafGramStore {
     var fontPrefs: RafGramFontPrefs {
         get {
-            guard let data = UserDefaults.standard.data(forKey: "rafgram.fontPrefs"),
-                  let prefs = try? JSONDecoder().decode(RafGramFontPrefs.self, from: data) else {
-                return RafGramFontPrefs()
+            fontPrefsLock.lock()
+            if let cached = cachedFontPrefs {
+                fontPrefsLock.unlock()
+                return cached
             }
+            fontPrefsLock.unlock()
+            let prefs: RafGramFontPrefs
+            if let data = UserDefaults.standard.data(forKey: "rafgram.fontPrefs"),
+               let decoded = try? JSONDecoder().decode(RafGramFontPrefs.self, from: data) {
+                prefs = decoded
+            } else {
+                prefs = RafGramFontPrefs()
+            }
+            fontPrefsLock.lock()
+            cachedFontPrefs = prefs
+            fontPrefsLock.unlock()
             return prefs
         }
         set {
+            fontPrefsLock.lock()
+            cachedFontPrefs = newValue
+            fontPrefsLock.unlock()
             if let data = try? JSONEncoder().encode(newValue) {
                 UserDefaults.standard.set(data, forKey: "rafgram.fontPrefs")
             }
