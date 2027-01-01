@@ -184,7 +184,9 @@ jobs:
         working-directory: upstream
         run: |
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          python3 build-system/Make/Make.py \
+          sw_vers; xcodebuild -version; python3 --version; df -h / | tail -1
+          set -o pipefail
+          if ! python3 build-system/Make/Make.py \
             --cacheDir="$HOME/telegram-bazel-cache" \
             --overrideXcodeVersion \
             build \
@@ -192,8 +194,20 @@ jobs:
             --codesigningInformationPath="$RUNNER_TEMP/rafgram-codesigning" \
             --buildNumber=${{ github.run_number }} \
             --configuration=release_arm64 \
-            --outputBuildArtifactsPath="$GITHUB_WORKSPACE/artifacts"
+            --outputBuildArtifactsPath="$GITHUB_WORKSPACE/artifacts" 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/build.log"; then
+            echo "::error::Build failed. Log tail:"
+            tail -60 "$GITHUB_WORKSPACE/artifacts/build.log" | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
           ls -la "$GITHUB_WORKSPACE/artifacts"
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RafGram-build-log
+          path: artifacts/build.log
+          if-no-files-found: ignore
 
       - name: Package IPA with SHA-256
         run: |
