@@ -60,8 +60,12 @@ public struct RafGramWave2Policy: Equatable {
     /// queued, so a burst cannot turn into a background download storm.
     public var maxConcurrentCaptures: Int
     /// Proactively retain ordinary incoming media so a later deletion
-    /// still has a vault copy. Costs data/battery; only meaningful while
-    /// keepDeleted is on. View-once/restricted retention is governed by
+    /// still has a vault copy. OFF by default (device report 2027-01-02:
+    /// severe heaviness): with keepDeleted default-on this downloaded
+    /// and AES-sealed a second copy of nearly every incoming photo/video,
+    /// competing with the UI for network and CPU. Deleted text and
+    /// already-downloaded media are still kept; pre-fetching is opt-in
+    /// only until proven light on device. View-once/restricted retention is governed by
     /// their own switches and is not affected by this flag.
     public var proactiveDeletedMedia: Bool
 
@@ -69,8 +73,8 @@ public struct RafGramWave2Policy: Equatable {
                 maxRestrictedBytes: Int64 = 64 * 1024 * 1024,
                 maxDeletedBytes: Int64 = 32 * 1024 * 1024,
                 maxVaultBytes: Int64 = 512 * 1024 * 1024,
-                maxConcurrentCaptures: Int = 3,
-                proactiveDeletedMedia: Bool = true) {
+                maxConcurrentCaptures: Int = 1,
+                proactiveDeletedMedia: Bool = false) {
         self.maxViewOnceBytes = maxViewOnceBytes
         self.maxRestrictedBytes = maxRestrictedBytes
         self.maxDeletedBytes = maxDeletedBytes
@@ -96,7 +100,16 @@ public struct RafGramWave2Policy: Equatable {
     public static let maxVaultMBKey = "rafgram.wave2.maxVaultMB"
     public static let proactiveDeletedMediaKey = "rafgram.wave2.proactiveDeletedMedia"
 
+    private static var cachedPolicy: RafGramWave2Policy?
+    private static var cachedPolicyAt = Date.distantPast
+    private static let policyLock = NSLock()
+
     public static var current: RafGramWave2Policy {
+        policyLock.lock()
+        if let cachedPolicy, Date().timeIntervalSince(cachedPolicyAt) < 5 {
+            policyLock.unlock(); return cachedPolicy
+        }
+        policyLock.unlock()
         let defaults = RafGramDefaults.shared
         func megabytes(_ key: String, fallback: Int64, range: ClosedRange<Int64>) -> Int64 {
             guard defaults.object(forKey: key) != nil else { return fallback }
@@ -111,6 +124,7 @@ public struct RafGramWave2Policy: Equatable {
         if defaults.object(forKey: proactiveDeletedMediaKey) != nil {
             policy.proactiveDeletedMedia = defaults.bool(forKey: proactiveDeletedMediaKey)
         }
+        policyLock.lock(); cachedPolicy = policy; cachedPolicyAt = Date(); policyLock.unlock()
         return policy
     }
 }
@@ -127,6 +141,11 @@ public enum RafGramWave2Media {
 
     private static let lock = NSLock()
     private static var inFlight: Set<String> = []
+    /// Registry cache: reading + converting the whole UserDefaults
+    /// dictionary (up to 4000 entries) on every capture decision was
+    /// O(n) work per incoming media message.
+    private static var registryCache: [String: [String: Int64]] = [:]
+    private static let registrySaveQueue = DispatchQueue(label: "me.devrafi.rafgram.registry", qos: .utility)
 
     private static func captureId(peerId: Int64, messageId: Int32, kind: RafGramWave2Kind) -> String {
         "\(peerId):\(messageId):\(kind.rawValue)"
@@ -142,12 +161,15 @@ public enum RafGramWave2Media {
         "rafgram.wave2.captured.\(accountKey)"
     }
 
+    /// Caller must hold `lock` (all call sites do).
     private static func registry(accountKey: String) -> [String: Int64] {
+        if let cached = registryCache[accountKey] { return cached }
         let raw = RafGramDefaults.shared.dictionary(forKey: registryKey(accountKey: accountKey)) ?? [:]
         var result: [String: Int64] = [:]
         for (key, value) in raw {
             if let number = value as? NSNumber { result[key] = number.int64Value }
         }
+        registryCache[accountKey] = result
         return result
     }
 
@@ -160,7 +182,10 @@ public enum RafGramWave2Media {
                 registry.removeValue(forKey: key)
             }
         }
-        RafGramDefaults.shared.set(registry.mapValues { NSNumber(value: $0) }, forKey: registryKey(accountKey: accountKey))
+        registryCache[accountKey] = registry
+        let snapshot = registry.mapValues { NSNumber(value: $0) }
+        let key = registryKey(accountKey: accountKey)
+        registrySaveQueue.async { RafGramDefaults.shared.set(snapshot, forKey: key) }
     }
 
     public static func vaultBytesUsed(accountKey: String = RafGramStore.shared.accountKey) -> Int64 {
@@ -178,6 +203,7 @@ public enum RafGramWave2Media {
     /// this, dedupe and the vault budget keep counting deleted files.
     public static func clearRegistry(accountKey: String) {
         lock.lock()
+        registryCache[accountKey] = [:]
         RafGramDefaults.shared.removeObject(forKey: registryKey(accountKey: accountKey))
         inFlight = inFlight.filter { !$0.hasPrefix("\(accountKey)|") }
         lock.unlock()

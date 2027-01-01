@@ -7,7 +7,7 @@ diff --git a/submodules/Display/Source/Font.swift b/submodules/Display/Source/Fo
 +import RafGramKit
  
  public struct Font {
-@@ -160,9 +161,34 @@
+@@ -160,9 +161,41 @@
      private static let cache = Cache()
      
      public static func with(size: CGFloat, design: Design = .regular, weight: Weight = .regular, width: Width = .standard, traits: Traits = []) -> UIFont {
@@ -17,6 +17,13 @@ diff --git a/submodules/Display/Source/Font.swift b/submodules/Display/Source/Fo
 +        // size clamp applies only when the user actually set a delta, so
 +        // delta=0 keeps every upstream size exactly (tiny and huge alike).
 +        let rafPrefs = RafGramStore.shared.fontPrefs
++        // Performance fast path (device report 2027-01-02: RafGram felt
++        // heavy like Novagram): with default font prefs the common call
++        // is exactly upstream's direct systemFont, which iOS caches.
++        // No string key, no cache dictionary, no descriptor work.
++        if rafPrefs.isDefault, design == .regular, width == .standard, traits.isEmpty {
++            return UIFont.systemFont(ofSize: size, weight: weight.weight)
++        }
 +        var size = size
 +        var weight = weight
 +        if rafPrefs.alwaysBold {
@@ -43,7 +50,7 @@ diff --git a/submodules/Display/Source/Font.swift b/submodules/Display/Source/Fo
 +            }
 +        }
          if #available(iOS 13.0, *), design != .camera {
-@@ -289,27 +307,25 @@
+@@ -291,27 +324,25 @@
      public static func regular(_ size: CGFloat) -> UIFont {
 -        return UIFont.systemFont(ofSize: size)
 +        return self.with(size: size)

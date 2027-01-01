@@ -1,0 +1,109 @@
+diff --git a/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
+index 3c5082c5..d03e17cc 100644
+--- a/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
++++ b/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
+@@ -3,6 +3,7 @@ import Postbox
+ internal import TelegramApi
+ import SwiftSignalKit
+ import Emoji
++import RafGramKit
+ 
+ public enum EnqueueMessageGrouping {
+     case none
+@@ -771,7 +772,70 @@ private func opportunisticallyTransformOutgoingMedia(network: Network, postbox:
+     return combineLatest(signals)
+ }
+ 
++// RafGram outgoing bold: official Telegram Bold entities added at the
++// single enqueue funnel, so every recipient sees the sender's text bold
++// in any client. Existing entities are preserved untouched: links,
++// mentions, hashtags and spoilers keep working under the bold layer,
++// while code/pre/custom-emoji ranges are excluded (bold inside code is
++// meaningless and custom emoji must not be restyled). Already-bold
++// ranges are not duplicated. Rich-text messages are left alone.
++func rafGramBoldEntities(text: String, entities: [MessageTextEntity]) -> [MessageTextEntity] {
++    let length = text.utf16.count
++    guard length > 0 else { return entities }
++    var excluded: [Range<Int>] = []
++    for entity in entities {
++        switch entity.type {
++        case .Code, .Pre, .CustomEmoji, .Bold:
++            let lower = max(0, min(length, entity.range.lowerBound))
++            let upper = max(lower, min(length, entity.range.upperBound))
++            if lower < upper { excluded.append(lower ..< upper) }
++        default:
++            break
++        }
++    }
++    excluded.sort { $0.lowerBound < $1.lowerBound }
++    var result = entities
++    var cursor = 0
++    func addSegment(_ range: Range<Int>) {
++        guard range.lowerBound < range.upperBound else { return }
++        let segment = (text as NSString).substring(
++            with: NSRange(location: range.lowerBound, length: range.count))
++        guard !segment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
++        result.append(MessageTextEntity(range: range, type: .Bold))
++    }
++    for range in excluded {
++        if cursor < range.lowerBound { addSegment(cursor ..< range.lowerBound) }
++        cursor = max(cursor, range.upperBound)
++    }
++    if cursor < length { addSegment(cursor ..< length) }
++    return result
++}
++
++func rafGramApplyingOutgoingBold(accountPeerId: PeerId, messages: [EnqueueMessage]) -> [EnqueueMessage] {
++    guard RafGramStore.shared.isOn(.outgoingBold, accountPeerId: accountPeerId.toInt64()) else {
++        return messages
++    }
++    return messages.map { message in
++        guard case let .message(text, attributes, inlineStickers, mediaReference, threadId, replyToMessageId, replyToStoryId, localGroupingKey, correlationId, bubbleUpEmojiOrStickersets) = message,
++              !text.isEmpty,
++              !attributes.contains(where: { $0 is RichTextMessageAttribute }) else {
++            return message
++        }
++        var updated = attributes
++        if let index = updated.firstIndex(where: { $0 is TextEntitiesMessageAttribute }),
++           let existing = updated[index] as? TextEntitiesMessageAttribute {
++            updated[index] = TextEntitiesMessageAttribute(
++                entities: rafGramBoldEntities(text: text, entities: existing.entities))
++        } else {
++            updated.append(TextEntitiesMessageAttribute(
++                entities: rafGramBoldEntities(text: text, entities: [])))
++        }
++        return .message(text: text, attributes: updated, inlineStickers: inlineStickers, mediaReference: mediaReference, threadId: threadId, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, localGroupingKey: localGroupingKey, correlationId: correlationId, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets)
++    }
++}
++
+ public func enqueueMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
++    let messages = rafGramApplyingOutgoingBold(accountPeerId: account.peerId, messages: messages)
+     let scheduledBatch = messages.allSatisfy { message in
+         message.attributes.contains { attribute in
+             guard let schedule = attribute as? OutgoingScheduleInfoMessageAttribute else { return false }
+diff --git a/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
+index 5d933383..b4447e99 100644
+--- a/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
++++ b/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
+@@ -3,6 +3,7 @@ import Postbox
+ import SwiftSignalKit
+ internal import TelegramApi
+ import MtProtoKit
++import RafGramKit
+ 
+ 
+ public enum RequestEditMessageMedia : Equatable {
+@@ -28,6 +29,13 @@ public enum RequestEditMessageError {
+ }
+ 
+ func _internal_requestEditMessage(account: Account, messageId: MessageId, text: String, media: RequestEditMessageMedia, entities: TextEntitiesMessageAttribute?, richText: RichTextMessageAttribute?, inlineStickers: [MediaId: Media], webpagePreviewAttribute: WebpagePreviewMessageAttribute?, disableUrlPreview: Bool, scheduleInfoAttribute: OutgoingScheduleInfoMessageAttribute?, invertMediaAttribute: InvertMediaMessageAttribute?) -> Signal<RequestEditMessageResult, RequestEditMessageError> {
++    // RafGram outgoing bold also applies to edits, same entity rules.
++    var entities = entities
++    if richText == nil, !text.isEmpty,
++       RafGramStore.shared.isOn(.outgoingBold, accountPeerId: account.peerId.toInt64()) {
++        entities = TextEntitiesMessageAttribute(
++            entities: rafGramBoldEntities(text: text, entities: entities?.entities ?? []))
++    }
+     return requestEditMessage(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, stateManager: account.stateManager, transformOutgoingMessageMedia: account.transformOutgoingMessageMedia, messageMediaPreuploadManager: account.messageMediaPreuploadManager, mediaReferenceRevalidationContext: account.mediaReferenceRevalidationContext, messageId: messageId, text: text, media: media, entities: entities, richText: richText, inlineStickers: inlineStickers, webpagePreviewAttribute: webpagePreviewAttribute, disableUrlPreview: disableUrlPreview, scheduleInfoAttribute: scheduleInfoAttribute, invertMediaAttribute: invertMediaAttribute)
+ }
+ 

@@ -54,7 +54,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             .feature(.unlimitedAccounts),
         ]),
         Section(titleAr: "المحادثة", titleEn: "Chat", rows: [
-            .feature(.templates), .feature(.reminders), .feature(.callConfirmation),
+            .feature(.outgoingBold), .feature(.templates), .feature(.reminders), .feature(.callConfirmation),
         ]),
         Section(titleAr: "الواجهة", titleEn: "Interface", rows: [
             .nav(.font), .nav(.wallpaper), .feature(.hideStories), .feature(.hideSponsored),
@@ -76,7 +76,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
                     .feature(.hiddenChats), .feature(.chatLock), .nav(.hiddenLocked),
                 ]),
         Section(titleAr: "الميزات", titleEn: "Features", rows: [
-            .feature(.superSearch), .feature(.translation), .feature(.downloadManager),
+            .feature(.superSearch), .feature(.translation), .feature(.autoTranslate), .feature(.downloadManager),
         ]),
         Section(titleAr: "اللغة", titleEn: "Language", rows: [
             .language(.ar), .language(.en),
@@ -114,10 +114,20 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
 
     // MARK: - Search (both languages, whatever the UI language is)
 
-    private var searchQuery = ""
+    private var searchQuery = "" {
+        didSet { cachedSearchResults = nil }
+    }
+    private var cachedSearchResults: [Row]?
     private var isSearching: Bool { !searchQuery.isEmpty }
 
     private var searchResults: [Row] {
+        if let cachedSearchResults { return cachedSearchResults }
+        let results = computeSearchResults()
+        cachedSearchResults = results
+        return results
+    }
+
+    private func computeSearchResults() -> [Row] {
         let query = searchQuery.lowercased()
         guard !query.isEmpty else { return [] }
         return Self.sections.flatMap(\.rows).filter { row in
@@ -210,12 +220,19 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
 
     // MARK: - Icons: one coloured tile per row, never per section
 
+    /// Icon tiles are rendered once and reused; rendering a fresh
+    /// UIGraphicsImageRenderer bitmap per cell made Settings scroll pay
+    /// for identical 30x30 tiles over and over.
+    private static var iconCache: [String: UIImage] = [:]
+
     /// Telegram-style coloured rounded-square icon tile.
     private func icon(_ symbol: String, _ color: UIColor) -> UIImage? {
+        let cacheKey = "\(symbol)|\(color.description)"
+        if let cached = Self.iconCache[cacheKey] { return cached }
         let size = CGSize(width: 30, height: 30)
         let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
         guard let glyph = UIImage(systemName: symbol, withConfiguration: config) else { return nil }
-        return UIGraphicsImageRenderer(size: size).image { _ in
+        let rendered = UIGraphicsImageRenderer(size: size).image { _ in
             color.setFill()
             UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 8).fill()
             let glyphSize = glyph.size
@@ -224,6 +241,8 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
                            y: (size.height - glyphSize.height) / 2,
                            width: glyphSize.width, height: glyphSize.height))
         }
+        Self.iconCache[cacheKey] = rendered
+        return rendered
     }
 
     private func featureIcon(_ feature: RafGramFeature) -> UIImage? {
@@ -246,8 +265,10 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         case .downloadManager: return icon("arrow.down.circle.fill", .systemGreen)
         case .superSearch: return icon("magnifyingglass", .systemTeal)
         case .translation: return icon("bubble.left.and.bubble.right.fill", .systemPurple)
+        case .autoTranslate: return icon("character.bubble.fill", .systemTeal)
         case .unlimitedAccounts: return icon("person.2.fill", .systemCyan)
         case .callConfirmation: return icon("phone.fill", .systemGreen)
+        case .outgoingBold: return icon("bold", .systemBrown)
         default: return icon("slider.horizontal.3", .systemGray)
         }
     }
@@ -703,7 +724,7 @@ final class RafGramFontViewController: UITableViewController {
         switch indexPath.row {
         case 0:
             cell.textLabel?.text = "عريض دائماً"
-            cell.detailTextLabel?.text = "كل النصوص عريضة في المحادثات والواجهة"
+            cell.detailTextLabel?.text = "عرض النصوص عريضاً على جهازك فقط"
             let t = UISwitch(); t.isOn = p.alwaysBold
             t.addTarget(self, action: #selector(boldChanged(_:)), for: .valueChanged)
             cell.accessoryView = t

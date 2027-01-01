@@ -14,12 +14,33 @@ public struct RafGramWallpaperPrefs: Codable, Equatable {
     public init() {}
 }
 
+/// Wallpaper prefs/image cache: signature() is asked on every chat
+/// background update; decoding JSON and re-rendering blur each time
+/// was pure scroll jank. Invalidated only by setWallpaper.
+private final class RafGramWallpaperCache {
+    static let shared = RafGramWallpaperCache()
+    let lock = NSLock()
+    var prefs: [String: RafGramWallpaperPrefs] = [:]
+    var images: [String: UIImage] = [:]
+}
+
 public extension RafGramStore {
     private func wallpaperKey(peerId: Int64?) -> String {
         peerId.map { "rafgram.wallpaper.peer.\($0)" } ?? "rafgram.wallpaper.global"
     }
 
     func wallpaper(peerId: Int64? = nil) -> RafGramWallpaperPrefs {
+        let cache = RafGramWallpaperCache.shared
+        let cacheKey = wallpaperKey(peerId: peerId)
+        cache.lock.lock()
+        if let cached = cache.prefs[cacheKey] { cache.lock.unlock(); return cached }
+        cache.lock.unlock()
+        let resolved = wallpaperUncached(peerId: peerId)
+        cache.lock.lock(); cache.prefs[cacheKey] = resolved; cache.lock.unlock()
+        return resolved
+    }
+
+    private func wallpaperUncached(peerId: Int64?) -> RafGramWallpaperPrefs {
         if let peerId = peerId,
            let data = RafGramDefaults.shared.data(forKey: wallpaperKey(peerId: peerId)),
            let prefs = try? JSONDecoder().decode(RafGramWallpaperPrefs.self, from: data) {
@@ -33,6 +54,11 @@ public extension RafGramStore {
     }
 
     func setWallpaper(_ prefs: RafGramWallpaperPrefs, peerId: Int64? = nil) {
+        let cache = RafGramWallpaperCache.shared
+        cache.lock.lock()
+        cache.prefs[wallpaperKey(peerId: peerId)] = prefs
+        cache.images.removeAll()
+        cache.lock.unlock()
         if let data = try? JSONEncoder().encode(prefs) {
             RafGramDefaults.shared.set(data, forKey: wallpaperKey(peerId: peerId))
         }
@@ -42,6 +68,22 @@ public extension RafGramStore {
     /// Rendered background image honoring blur + dim; nil for "none".
     func wallpaperImage(peerId: Int64? = nil, size: CGSize) -> UIImage? {
         let prefs = wallpaper(peerId: peerId)
+        let cache = RafGramWallpaperCache.shared
+        let imageKey = "\(peerId ?? 0)|\(prefs.kind)|\(prefs.colorHex)|\(prefs.gradientHex2)|\(prefs.photoFileName ?? "")|\(prefs.blur)|\(prefs.dim)|\(Int(size.width))x\(Int(size.height))"
+        cache.lock.lock()
+        if let cached = cache.images[imageKey] { cache.lock.unlock(); return cached }
+        cache.lock.unlock()
+        let rendered = wallpaperImageUncached(prefs: prefs, size: size)
+        if let rendered {
+            cache.lock.lock()
+            if cache.images.count > 4 { cache.images.removeAll() }
+            cache.images[imageKey] = rendered
+            cache.lock.unlock()
+        }
+        return rendered
+    }
+
+    private func wallpaperImageUncached(prefs: RafGramWallpaperPrefs, size: CGSize) -> UIImage? {
         guard prefs.kind != "none", size.width > 0, size.height > 0 else { return nil }
         let renderer = UIGraphicsImageRenderer(size: size)
         let base = renderer.image { ctx in

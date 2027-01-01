@@ -1,0 +1,20 @@
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+@@ -259,9 +259,15 @@
+     }
+     
+     // RafGram deleted-in-place badge (patch 0009). Literal string: this
+     // module has no RafGramKit dependency and needs none for one badge.
+     if message.attributes.contains(where: { $0 is RafGramDeletedMessageAttribute }) {
+         dateText = "محذوفة • \(dateText)"
++    } else if message.editedTime != nil {
++        // RafGram edited badge (patch 0015, idea from AyuGram/Wraithgram
++        // registries, clean implementation): an edited message says so
++        // in place, next to its timestamp. Deleted wins over edited.
++        // The pre-edit text itself stays in the encrypted vault (0005).
++        dateText = "معدّلة • \(dateText)"
+     }
+ 
+     return dateText
+ }

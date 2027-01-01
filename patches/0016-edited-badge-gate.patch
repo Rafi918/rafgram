@@ -1,0 +1,46 @@
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/BUILD
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/BUILD
+@@ -28,6 +28,7 @@
+         "//submodules/TelegramUI/Components/AnimationCache",
+         "//submodules/TelegramUI/Components/MultiAnimationRenderer",
+         "//submodules/TelegramUI/Components/StaticGlassBackground",
++        "//RafGramKit:RafGramKit",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+@@ -6,6 +6,7 @@
+ import TextFormat
+ import LocalizedPeerData
+ import AccountContext
++import RafGramKit
+ 
+ public enum MessageTimestampStatusFormat {
+     case full
+@@ -258,15 +259,16 @@
+         }
+     }
+     
+-    // RafGram deleted-in-place badge (patch 0009). Literal string: this
+-    // module has no RafGramKit dependency and needs none for one badge.
++    // RafGram deleted-in-place badge (patch 0009): the attribute only
++    // exists when keepDeleted captured the message, so it needs no gate.
+     if message.attributes.contains(where: { $0 is RafGramDeletedMessageAttribute }) {
+         dateText = "محذوفة • \(dateText)"
+-    } else if message.editedTime != nil {
+-        // RafGram edited badge (patch 0015, idea from AyuGram/Wraithgram
+-        // registries, clean implementation): an edited message says so
+-        // in place, next to its timestamp. Deleted wins over edited.
+-        // The pre-edit text itself stays in the encrypted vault (0005).
++    } else if message.editedTime != nil,
++              RafGramStore.shared.isOn(.keepEdited, accountPeerId: context.account.peerId.toInt64()) {
++        // RafGram edited badge (patch 0015, gated by 0016): an edited
++        // message says so in place, next to its timestamp, only while
++        // the keepEdited switch is on. Deleted wins over edited. The
++        // pre-edit text itself stays in the encrypted vault (0005).
+         dateText = "معدّلة • \(dateText)"
+     }
+ 

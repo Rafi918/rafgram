@@ -26,3 +26,13 @@ Status and honest limits: docs/WAVE2_AR.md.
 - 0013 no allowlist entry: RafGram Postbox work lives in TelegramCore
   (0012 helper); file keeps its old name because the snapshot push cannot
   delete files in the same commit. See docs/AUDIT_AR.md.
+- 0014 call confirmation at the real requestCall entry point
+- 0015 edited badge «معدّلة» beside deleted badge (competitor audit 2027-01-02)
+- 0016 edited badge gated by the keepEdited switch (final audit 2027-01-02)
+- 0017 outgoing bold: official Bold entities at enqueue + edit,
+  code/pre/custom-emoji excluded, links/mentions preserved
+- 0018 free Arabic auto-translation for channels/groups (Novagram-like):
+  in-chat translation bar without Premium, Arabic target by default,
+  per-chat on/off from that bar, on-device Apple Translation first and
+  Telegram's own server translation as fallback — no paid key, no
+  third-party translator. Secret chats stay excluded upstream.

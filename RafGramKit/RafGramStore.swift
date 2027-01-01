@@ -29,7 +29,7 @@ public enum RafGramFeature: String, CaseIterable {
     case callRecording, voiceChanger, saveToFiles, storiesPanel
     case mutualContactBadge, jumpToFirstMessage, ghostModeButton
     case cameraPicker, roundVideoBackCamera, roundVideoFromGallery
-    case allAccounts, searchSettings
+    case allAccounts, searchSettings, outgoingBold
 
     public var titleAr: String {
         switch self {
@@ -99,6 +99,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .roundVideoFromGallery: return "فيديو دائري من المعرض"
         case .allAccounts: return "كل الحسابات بمكان واحد"
         case .searchSettings: return "بحث داخل الإعدادات"
+        case .outgoingBold: return "رسائلي عريضة للكل"
         }
     }
 
@@ -121,7 +122,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .reminders: return "تذكير بأي رسالة بوقتها"
         case .downloadManager: return "قائمة تنزيل بحدود سرعة وشبكة"
         case .superSearch: return "بحث بمحادثاتك وأرشيفك على الجهاز"
-        case .translation: return "ترجمة الرسائل دون مغادرة المحادثة"
+        case .translation: return "زر ترجمة بأي رسالة، للعربية افتراضياً ومجاناً"
         case .unlimitedAccounts: return "تجاوز حد الحسابات المعتاد"
         case .keywordFilters: return "إخفاء أو كتم رسائل بكلمات تختارها"
         case .streamerMode: return "إخفاء الرقم والاسم عند مشاركة الشاشة"
@@ -150,7 +151,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .askBeforeSending: return "تأكيد قبل صوتية أو ملصق أو هدية"
         case .textStyle: return "عريض أو مائل أو غيره لنصوصك"
         case .autoTextSuffix: return "نص ثابت يضاف آخر رسائلك"
-        case .autoTranslate: return "ترجمة واردة تلقائية بلغة تختارها"
+        case .autoTranslate: return "القنوات والكروبات للعربية تلقائياً ومجاناً؛ على الجهاز أولاً، وإن تعذر فعبر خادم تيليغرام. أطفئها لأي محادثة من شريط الترجمة داخلها"
         case .translateButton: return "خيار ترجمة بقائمة الرسالة"
         case .askTranslateOnSend: return "اختيار ترجمة أو أصل قبل الإرسال"
         case .newAlphabet: return "تحويل حروف رسائلك لأبجدية بديلة"
@@ -170,6 +171,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .roundVideoFromGallery: return "إرسال فيديو معرض كدائري حتى دقيقة"
         case .allAccounts: return "إدارة حساباتك كلها من شاشة واحدة"
         case .searchSettings: return "ابحث بأي ميزة داخل إعدادات RafGram"
+        case .outgoingBold: return "تنسيق عريض رسمي يظهر عند كل المستلمين"
         }
     }
 
@@ -198,6 +200,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .translation: return "Translation"
         case .unlimitedAccounts: return "Unlimited accounts"
         case .callConfirmation: return "Call confirmation"
+        case .outgoingBold: return "My messages bold for everyone"
         default: return titleAr
         }
     }
@@ -222,9 +225,12 @@ public enum RafGramFeature: String, CaseIterable {
         case .reminders: return "Get reminded about any message on time"
         case .downloadManager: return "Download queue with speed and network limits"
         case .superSearch: return "Search your chats and on-device archive"
-        case .translation: return "Translate messages without leaving the chat"
+        case .translation: return "Translate button on any message, to Arabic by default, free"
+        case .autoTranslate: return "Auto-translate to Arabic (free)"
+        case .autoTranslate: return "Channels and groups to Arabic automatically, free; on-device first, Telegram server if that fails. Turn it off per chat from its translation bar"
         case .unlimitedAccounts: return "Go beyond the usual account limit"
         case .callConfirmation: return "Ask before starting any call"
+        case .outgoingBold: return "Official bold formatting everyone can see"
         default: return detailAr
         }
     }
@@ -245,15 +251,20 @@ public enum RafGramFeature: String, CaseIterable {
          .keepDeleted, .keepEdited, .saveViewOnce, .saveRestricted,
          .proxyWatchdog, .hideSponsored, .hideStories, .hiddenChats,
          .chatLock, .templates, .reminders, .downloadManager,
-         .superSearch, .translation, .unlimitedAccounts,
-         .callConfirmation].contains(self)
+         .superSearch, .translation, .autoTranslate, .unlimitedAccounts,
+         .callConfirmation, .outgoingBold].contains(self)
     }
 
-    /// On by default: watchdog, deleted/edited retention and unlimited
-    /// accounts — core RafGram features must work on first open without
-    /// hunting a switch (device report 2027-01-02). Ghost stays off.
-    public var defaultOn: Bool { [.proxyWatchdog, .keepDeleted, .keepEdited, .unlimitedAccounts].contains(self) }
-    public var isRisky: Bool { ![.proxyWatchdog, .hideStories, .templates, .reminders, .downloadManager, .superSearch, .translation, .keywordFilters, .streamerMode, .chatCategories, .bookmarks, .exportRedaction, .callConfirmation, .unlimitedPins, .unlimitedFolders, .pinsFoldersSync, .unreadReminder, .channelHistoryButton, .shareSettingsLink, .translateEntireChats, .accentColor, .voiceToText, .translateVoiceMessages, .disableAutoDownload, .askBeforeSending, .textStyle, .autoTextSuffix, .autoTranslate, .translateButton, .askTranslateOnSend, .newAlphabet, .autoSticker, .heartEffect, .viewOnceByDefault, .quickMenuChatList, .saveToFiles, .storiesPanel, .mutualContactBadge, .jumpToFirstMessage, .cameraPicker, .roundVideoBackCamera, .roundVideoFromGallery, .allAccounts, .searchSettings, .foreignNumbers].contains(self) }
+    /// On by default: watchdog, deleted/edited retention, unlimited
+    /// accounts and hiding sponsored messages — core RafGram features
+    /// must work on first open without hunting a switch (device report
+    /// 2027-01-02; sponsored added after competitor-source audit).
+    /// Ghost stays off.
+    public var defaultOn: Bool { [.proxyWatchdog, .keepDeleted, .keepEdited, .unlimitedAccounts, .hideSponsored].contains(self) }
+    /// Risky = enabling shows the Telegram-terms warning. Hidden chats
+    /// and chat lock are purely local (audit 2027-01-02) and must not
+    /// scare the user with a terms warning that does not apply.
+    public var isRisky: Bool { ![.proxyWatchdog, .hideStories, .hiddenChats, .chatLock, .templates, .reminders, .downloadManager, .superSearch, .translation, .keywordFilters, .streamerMode, .chatCategories, .bookmarks, .exportRedaction, .callConfirmation, .unlimitedPins, .unlimitedFolders, .pinsFoldersSync, .unreadReminder, .channelHistoryButton, .shareSettingsLink, .translateEntireChats, .accentColor, .voiceToText, .translateVoiceMessages, .disableAutoDownload, .askBeforeSending, .textStyle, .autoTextSuffix, .autoTranslate, .translateButton, .askTranslateOnSend, .newAlphabet, .autoSticker, .heartEffect, .viewOnceByDefault, .quickMenuChatList, .saveToFiles, .storiesPanel, .mutualContactBadge, .jumpToFirstMessage, .cameraPicker, .roundVideoBackCamera, .roundVideoFromGallery, .allAccounts, .searchSettings, .foreignNumbers, .outgoingBold].contains(self) }
 }
 
 public final class RafGramStore {
@@ -264,6 +275,17 @@ public final class RafGramStore {
     /// decoding JSON from UserDefaults each time is far too hot.
     fileprivate var cachedFontPrefs: RafGramFontPrefs?
     fileprivate let fontPrefsLock = NSLock()
+    /// In-memory flag cache: isOn is called from chat-list, message and
+    /// network hooks; UserDefaults + string-key building per call made
+    /// scrolling pay for settings it never changes. Set() is the only
+    /// writer, so the cache cannot go stale inside the app.
+    private var flagCache: [String: Bool] = [:]
+    private var vaultKeyCache: [String: SymmetricKey] = [:]
+    private var vaultDirCache: [String: URL] = [:]
+    private var entryCountCache: [String: Int] = [:]
+    /// Archive writes (Keychain + AES-GCM + atomic file) run off the
+    /// update path; a burst of deletions must not stall the UI/network.
+    private let archiveQueue = DispatchQueue(label: "me.devrafi.rafgram.archive", qos: .utility)
 
     /// Account key is synced by the app when an account becomes primary
     /// (SharedAccountContext, patch 0004) and again when RafGram settings
@@ -305,13 +327,19 @@ public final class RafGramStore {
     }
 
     public func isOn(_ feature: RafGramFeature, accountKey: String) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        if defaults.object(forKey: key(feature, accountKey: accountKey)) == nil { return feature.defaultOn }
-        return defaults.bool(forKey: key(feature, accountKey: accountKey))
+        let cacheKey = key(feature, accountKey: accountKey)
+        lock.lock()
+        if let cached = flagCache[cacheKey] { lock.unlock(); return cached }
+        let value = defaults.object(forKey: cacheKey) == nil
+            ? feature.defaultOn : defaults.bool(forKey: cacheKey)
+        flagCache[cacheKey] = value
+        lock.unlock()
+        return value
     }
 
     public func set(_ feature: RafGramFeature, on: Bool) {
-        lock.lock(); defaults.set(on, forKey: key(feature, accountKey: accountKey)); lock.unlock()
+        let cacheKey = key(feature, accountKey: accountKey)
+        lock.lock(); flagCache[cacheKey] = on; defaults.set(on, forKey: cacheKey); lock.unlock()
         RafGramNotify.post(.rafGramFlagsChanged)
     }
 
@@ -357,6 +385,9 @@ public final class RafGramStore {
     }
 
     private func vaultDir(accountKey: String) -> URL {
+        lock.lock()
+        if let cached = vaultDirCache[accountKey] { lock.unlock(); return cached }
+        lock.unlock()
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("RafGramVault/\(accountKey)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
@@ -364,10 +395,14 @@ public final class RafGramStore {
         // Vault key is ThisDeviceOnly; backing blobs up would strand them.
         var values = URLResourceValues(); values.isExcludedFromBackup = true
         var mutableDir = dir; try? mutableDir.setResourceValues(values)
+        lock.lock(); vaultDirCache[accountKey] = dir; lock.unlock()
         return dir
     }
 
     private func vaultKey(accountKey: String) -> SymmetricKey? {
+        lock.lock()
+        if let cached = vaultKeyCache[accountKey] { lock.unlock(); return cached }
+        lock.unlock()
         let tag = "me.devrafi.rafgram.vault.\(accountKey)"
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrAccount as String: tag,
@@ -375,7 +410,9 @@ public final class RafGramStore {
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         if status == errSecSuccess, let data = item as? Data, data.count == 32 {
-            return SymmetricKey(data: data)
+            let key = SymmetricKey(data: data)
+            lock.lock(); vaultKeyCache[accountKey] = key; lock.unlock()
+            return key
         }
         // Only a genuinely missing item may create a key. Any other error
         // (e.g. device locked in background) must defer archiving: sealing
@@ -388,6 +425,7 @@ public final class RafGramStore {
                                   kSecValueData as String: raw,
                                   kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
         guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { return nil }
+        lock.lock(); vaultKeyCache[accountKey] = key; lock.unlock()
         return key
     }
 
@@ -413,11 +451,15 @@ public final class RafGramStore {
     }
 
     public func archive(_ entry: ArchiveEntry, accountKey: String) {
-        guard let json = try? JSONEncoder().encode(entry),
-              let sealed = seal(json, accountKey: accountKey) else { return }
-        let name = entry.id.replacingOccurrences(of: ":", with: "_") + ".vault"
-        try? sealed.write(to: vaultDir(accountKey: accountKey).appendingPathComponent(name),
-                          options: [.atomic, .completeFileProtection])
+        archiveQueue.async { [weak self] in
+            guard let self,
+                  let json = try? JSONEncoder().encode(entry),
+                  let sealed = self.seal(json, accountKey: accountKey) else { return }
+            let name = entry.id.replacingOccurrences(of: ":", with: "_") + ".vault"
+            try? sealed.write(to: self.vaultDir(accountKey: accountKey).appendingPathComponent(name),
+                              options: [.atomic, .completeFileProtection])
+            self.lock.lock(); self.entryCountCache[accountKey] = nil; self.lock.unlock()
+        }
     }
 
     public func archiveMedia(_ data: Data, name: String) -> String? {
@@ -486,9 +528,15 @@ public final class RafGramStore {
     /// Cheap vault count: filenames only, no AES-GCM decryption, so
     /// rendering Settings never decrypts the whole vault (CR-08).
     public func entryCount() -> Int {
-        let dir = vaultDir(accountKey: accountKey)
+        let key = accountKey
+        lock.lock()
+        if let cached = entryCountCache[key] { lock.unlock(); return cached }
+        lock.unlock()
+        let dir = vaultDir(accountKey: key)
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "vault" && !$0.lastPathComponent.contains(".media.") }.count
+        let count = files.filter { $0.pathExtension == "vault" && !$0.lastPathComponent.contains(".media.") }.count
+        lock.lock(); entryCountCache[key] = count; lock.unlock()
+        return count
     }
 
     public func entry(peerId: Int64, messageId: Int32) -> ArchiveEntry? {
@@ -539,6 +587,7 @@ public final class RafGramStore {
     public func wipeArchive() {
         let key = accountKey
         try? FileManager.default.removeItem(at: vaultDir(accountKey: key))
+        lock.lock(); vaultDirCache[key] = nil; entryCountCache[key] = 0; lock.unlock()
         RafGramWave2Media.clearRegistry(accountKey: key)
         RafGramNotify.post(.rafGramFlagsChanged)
     }
@@ -559,6 +608,11 @@ public struct RafGramFontPrefs: Codable, Equatable {
     public var arabicFont: String = ""  // "" = system; else UIFont name
     public var lineSpacing: Double = 0  // 0 ... 8 pt extra
     public init() {}
+    /// True when nothing custom is set: Font.with then takes the exact
+    /// upstream fast path with no key building or cache lookup.
+    public var isDefault: Bool {
+        !alwaysBold && weight == 0 && sizeDelta == 0 && arabicFont.isEmpty
+    }
 
     public static let arabicFonts: [(name: String, titleAr: String)] = [
         ("", "خط النظام"),
