@@ -47,7 +47,7 @@ index c36fbc3..e65601b 100644
 -            self.navigationController?.pushViewController(RafGramSettingsViewController(), animated: true)
 +            let rafGramSettings = RafGramSettingsViewController()
 +            RafGramWave2Tools.installToolsButton(on: rafGramSettings)
-+            self.navigationController?.pushViewController(rafGramSettings, animated: true)
++            self.present(UINavigationController(rootViewController: rafGramSettings), animated: true)
          case .dataAndStorage:
              self.trimPush(dataAndStorageController(context: context))
          case .appearance:

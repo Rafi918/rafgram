@@ -22,7 +22,7 @@ diff --git a/submodules/Display/Source/Font.swift b/submodules/Display/Source/Fo
 +        if rafPrefs.alwaysBold {
 +            weight = .bold
 +        } else if rafPrefs.weight > 0 && weight == .regular {
-+            weight = [.regular, .medium, .semibold, .bold, .heavy][min(4, rafPrefs.weight)]
++            weight = [.regular, .medium, .semibold, .bold, .heavy][max(0, min(4, rafPrefs.weight))]
 +        }
 +        if rafPrefs.sizeDelta != 0 {
 +            size = max(10.0, min(34.0, size + CGFloat(rafPrefs.sizeDelta)))

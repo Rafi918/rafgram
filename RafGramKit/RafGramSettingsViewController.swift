@@ -15,23 +15,23 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         searchQuery = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces)
         tableView.reloadData()
     }
-    private var sections: [(title: String, features: [RafGramFeature])] { Self.rawSections.map { ($0.title, $0.features.filter(\.isWiredInSettings)) } }
+    private let sections: [(title: String, features: [RafGramFeature])] = RafGramSettingsViewController.rawSections.map { ($0.title, $0.features.filter(\.isWiredInSettings)) }
     private static let rawSections: [(title: String, features: [RafGramFeature])] = [
-        ("الاتصال", [.proxyWatchdog]),
-        ("الشبح", [.ghostRead, .ghostTyping, .ghostOnline, .ghostStories]),
-        ("المحذوف والمعدّل", [.keepDeleted, .keepEdited]),
+        ("البروكسي", [.proxyWatchdog]),
+        ("وضع الشبح", [.ghostRead, .ghostTyping, .ghostOnline, .ghostStories]),
+        ("الخزنة", [.keepDeleted, .keepEdited]),
         ("الحفظ", [.saveViewOnce, .saveRestricted, .hideSponsored, .hideStories]),
-        ("الخصوصية والتنظيم", [.hiddenChats, .hiddenChatsLongPress, .chatLock, .unlimitedAccounts, .allAccounts, .foreignNumbers, .disableAutoDownload]),
-        ("أدوات", [.templates, .reminders, .unreadReminder, .downloadManager, .superSearch, .translation, .translateEntireChats, .autoTranslate, .translateButton, .askTranslateOnSend, .voiceToText, .translateVoiceMessages, .shareSettingsLink, .searchSettings]),
-        ("المحتوى والتحكم", [.keywordFilters, .streamerMode, .decoyPIN, .chatCategories, .bookmarks, .forwardNoSource, .exportRedaction, .callConfirmation, .unlimitedPins, .unlimitedFolders, .pinsFoldersSync, .channelHistoryButton, .autoAcceptRequests, .saveStoriesHD, .accentColor, .carPlay, .askBeforeSending, .textStyle, .autoTextSuffix, .newAlphabet, .autoSticker, .heartEffect, .viewOnceByDefault, .quickMenuChatList, .callRecording, .voiceChanger, .saveToFiles, .storiesPanel, .mutualContactBadge, .jumpToFirstMessage, .ghostModeButton, .cameraPicker, .roundVideoBackCamera, .roundVideoFromGallery]),
-        ("الخط", []),
+        ("الخصوصية", [.hiddenChats, .hiddenChatsLongPress, .chatLock, .unlimitedAccounts, .allAccounts, .foreignNumbers, .disableAutoDownload]),
+        ("الأدوات", [.templates, .reminders, .unreadReminder, .downloadManager, .superSearch, .translation, .translateEntireChats, .autoTranslate, .translateButton, .askTranslateOnSend, .voiceToText, .translateVoiceMessages, .shareSettingsLink, .searchSettings]),
+        ("التحكم", [.keywordFilters, .streamerMode, .decoyPIN, .chatCategories, .bookmarks, .forwardNoSource, .exportRedaction, .callConfirmation, .unlimitedPins, .unlimitedFolders, .pinsFoldersSync, .channelHistoryButton, .autoAcceptRequests, .saveStoriesHD, .accentColor, .carPlay, .askBeforeSending, .textStyle, .autoTextSuffix, .newAlphabet, .autoSticker, .heartEffect, .viewOnceByDefault, .quickMenuChatList, .callRecording, .voiceChanger, .saveToFiles, .storiesPanel, .mutualContactBadge, .jumpToFirstMessage, .ghostModeButton, .cameraPicker, .roundVideoBackCamera, .roundVideoFromGallery]),
+        ("المظهر", []),
         ("البروكسيات", []),
         ("الخلفية", []),
     ]
 
     public init() {
         super.init(style: .insetGrouped)
-        title = "RafGram"
+        title = "راف گرام"
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -46,26 +46,48 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         tableView.backgroundColor = .systemGroupedBackground
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "feature")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "action")
-        navigationItem.largeTitleDisplayMode = .never
-        // Search is always available; it needs no toggle.
-        if true {
-            let search = UISearchController(searchResultsController: nil)
-            search.searchResultsUpdater = self
-            search.obscuresBackgroundDuringPresentation = false
-            search.searchBar.placeholder = "ابحث بالإعدادات"
-            navigationItem.searchController = search
-            definesPresentationContext = true
+        navigationItem.largeTitleDisplayMode = .always
+        navigationController?.navigationBar.prefersLargeTitles = true
+        tableView.rowHeight = 52
+        tableView.separatorInset = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 62)
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .close, target: self, action: #selector(closeSettings))
+        tableView.sectionFooterHeight = UITableView.automaticDimension
+        tableView.estimatedSectionFooterHeight = 44
+    }
+
+    private var searchInstalled = false
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Install search only after presentation settles; attaching a
+        // UISearchController during the opening transition is a known
+        // crash vector in custom navigation containers.
+        guard !searchInstalled else { return }
+        searchInstalled = true
+        let search = UISearchController(searchResultsController: nil)
+        search.searchResultsUpdater = self
+        search.obscuresBackgroundDuringPresentation = false
+        search.searchBar.placeholder = "بحث"
+        navigationItem.searchController = search
+        definesPresentationContext = true
+    }
+
+    @objc private func closeSettings() {
+        if presentingViewController != nil {
+            dismiss(animated: true)
+        } else {
+            navigationController?.popViewController(animated: true)
         }
     }
 
     /// Telegram-style coloured rounded-square icon tile.
     private func icon(_ symbol: String, _ color: UIColor) -> UIImage? {
-        let size = CGSize(width: 29, height: 29)
+        let size = CGSize(width: 30, height: 30)
         let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
         guard let glyph = UIImage(systemName: symbol, withConfiguration: config) else { return nil }
         return UIGraphicsImageRenderer(size: size).image { _ in
             color.setFill()
-            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 7).fill()
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 8).fill()
             let glyphSize = glyph.size
             glyph.withTintColor(.white, renderingMode: .alwaysOriginal).draw(
                 in: CGRect(x: (size.width - glyphSize.width) / 2,
@@ -99,8 +121,8 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
 
     public override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch section {
-        case 1: return "ملاحظة: ميزات الشبح تخالف شروط واجهة تيليغرام. جرّبها بحساب ثانوي أولاً، وفعّلها على مسؤوليتك."
-        case sections.count: return "الأرشيف مشفر على جهازك فقط. المحادثات السرية لا تُحفظ أبداً."
+        case 1: return "مطفأ افتراضياً ويخالف شروط تيليغرام. جرّبه بحساب ثانوي أولاً."
+        case sections.count: return "على جهازك فقط. المحادثات السرية لا تُحفظ."
         default: return nil
         }
     }
@@ -143,9 +165,9 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
                 content.secondaryText = "جرّب كلمة ثانية"
                 cell.accessoryView = nil
             } else {
+                guard filteredFeatures.indices.contains(indexPath.row) else { cell.contentConfiguration = content; return cell }
                 let feature = filteredFeatures[indexPath.row]
                 content.text = feature.titleAr
-                content.secondaryText = feature.detailAr
                 let toggle = UISwitch()
                 toggle.isOn = RafGramStore.shared.isOn(feature)
                 toggle.accessibilityIdentifier = feature.rawValue
@@ -166,8 +188,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             let cell = tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath)
             var content = cell.defaultContentConfiguration()
             content.image = icon("waveform.path.ecg", .systemGreen)
-            content.text = "تشخيص الاتصال"
-            content.secondaryText = "حالة الاتصال وسرعته بلغة بسيطة"
+            content.text = "التشخيص"
             cell.contentConfiguration = content
             cell.accessoryView = nil
             cell.accessoryType = .disclosureIndicator
@@ -179,28 +200,28 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             var content = cell.defaultContentConfiguration()
             content.image = sectionIcon(indexPath.section)
             switch sections[indexPath.section].title {
-            case "الخط":
+            case "المظهر":
                 let prefs = RafGramStore.shared.fontPrefs
-                content.text = "تحكم الخط"
+                content.text = "الخط"
                 content.secondaryText = prefs.alwaysBold ? "عريض دائماً" : "الوزن والحجم والخط العربي والتباعد"
             case "البروكسيات":
-                content.text = "تجمع البروكسيات"
+                content.text = "البروكسيات"
                 content.secondaryText = RafGramProxyPool.shared.statusAr
             default:
-                content.text = "خلفية التطبيق"
-                content.secondaryText = "صورة أو ألوان، ضبابية وتعتيم، عامة ولكل محادثة"
+                content.text = "الخلفية"
+                content.secondaryText = nil
             }
             cell.contentConfiguration = content
             cell.accessoryType = .disclosureIndicator
             return cell
         }
         if indexPath.section < sections.count {
+            guard sections[indexPath.section].features.indices.contains(indexPath.row) else { return tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath) }
             let feature = sections[indexPath.section].features[indexPath.row]
             let cell = tableView.dequeueReusableCell(withIdentifier: "feature", for: indexPath)
             var content = cell.defaultContentConfiguration()
             content.image = sectionIcon(indexPath.section)
             content.text = feature.titleAr
-            content.secondaryText = feature.detailAr
             cell.contentConfiguration = content
             let toggle = UISwitch()
             toggle.isOn = RafGramStore.shared.isOn(feature)
@@ -217,11 +238,10 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         var content = cell.defaultContentConfiguration()
         content.image = sectionIcon(sections.count)
         if indexPath.row == 0 {
-            content.text = "إدارة المخفية والمقفلة"
-            content.secondaryText = "خلف بصمة أو رمز الجهاز"
+            content.text = "المخفية والمقفلة"
             cell.accessoryType = .disclosureIndicator
         } else if indexPath.row == 1 {
-            content.text = "المحذوف والمعدّل المحفوظ"
+            content.text = "المحفوظ"
             content.secondaryText = RafGramArabicPlurals.items(RafGramStore.shared.entryCount())
             cell.accessoryType = .disclosureIndicator
         } else {
@@ -290,7 +310,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
 /// Calm diagnostics: one large status first; technical detail only here,
 /// never on the main Settings page.
 final class RafGramConnectionDiagnosticsViewController: UITableViewController {
-    init() { super.init(style: .insetGrouped); title = "تشخيص الاتصال" }
+    init() { super.init(style: .insetGrouped); title = "التشخيص" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func viewDidLoad() {
@@ -313,13 +333,13 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
 
     override func numberOfSections(in tableView: UITableView) -> Int { 3 }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        ["الحالة الآن", "آخر إجراء", "تفاصيل تقنية"][section]
+        ["الحالة الآن", "آخر إجراء", "تفاصيل تقنية"].indices.contains(section) ? ["الحالة الآن", "آخر إجراء", "تفاصيل تقنية"][section] : nil
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         section == 2 ? "هذه التفاصيل للتشخيص فقط، ولا تحتاجها بالاستعمال اليومي." : nil
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        [1, 1, 4][section]
+        [1, 1, 4].indices.contains(section) ? [1, 1, 4][section] : 0
     }
     override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
         indexPath.section == 0 ? 132 : 72
@@ -344,13 +364,13 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
         switch (indexPath.section, indexPath.row) {
         case (0, 0):
             if let ms = activeEntry?.ewmaMs {
-                cell.textLabel?.text = String(format: "%.0f", ms)
-                cell.detailTextLabel?.text = "مللي ثانية — \(RafGramProxyPool.shared.statusAr)"
+                cell.textLabel?.text = "متصل"
+                cell.detailTextLabel?.text = "\u{2066}\(String(format: "%.0f", ms)) ms\u{2069}"
             } else {
                 cell.textLabel?.text = "مباشر"
                 cell.detailTextLabel?.text = RafGramProxyPool.shared.statusAr
             }
-            cell.textLabel?.font = .systemFont(ofSize: 44, weight: .bold)
+            cell.textLabel?.font = .systemFont(ofSize: 34, weight: .bold)
             cell.detailTextLabel?.font = .preferredFont(forTextStyle: .body)
             cell.detailTextLabel?.textColor = .secondaryLabel
         case (1, 0):

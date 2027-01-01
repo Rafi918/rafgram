@@ -131,9 +131,9 @@ public final class RafGramProxyPool {
     }
 
     private func saveSecrets() {
-        let map = Dictionary(uniqueKeysWithValues: entries.map {
+        let map = Dictionary(entries.map {
             ($0.id, ProxySecrets(secretHex: $0.secretHex, username: $0.username, password: $0.password))
-        })
+        }, uniquingKeysWith: { _, last in last })
         guard let data = try? JSONEncoder().encode(map) else { return }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrAccount as String: secretsTag]
@@ -159,7 +159,8 @@ public final class RafGramProxyPool {
                 migratedPlaintext = true // pre-Keychain build: move + scrub below
             }
         }
-        entries = decoded
+        var seenIds = Set<String>()
+        entries = decoded.filter { seenIds.insert($0.id).inserted }
         if migratedPlaintext { save() }
     }
 

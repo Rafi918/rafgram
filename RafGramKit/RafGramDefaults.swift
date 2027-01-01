@@ -6,7 +6,8 @@ public enum RafGramDefaults {
     /// signer preserves it, otherwise standard. Legacy standard keys are
     /// migrated once so unifying containers never resets user settings.
     public static let shared: UserDefaults = {
-        guard let suite = UserDefaults(suiteName: "group.me.devrafi.rafgram") else {
+        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.me.devrafi.rafgram") != nil,
+              let suite = UserDefaults(suiteName: "group.me.devrafi.rafgram") else {
             return .standard
         }
         if !suite.bool(forKey: "rafgram.defaultsMigrated.v1") {

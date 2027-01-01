@@ -173,7 +173,7 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Pe
  
  extension PeerInfoScreenNode {
      func openSettings(section: PeerInfoSettingsSection) {
-@@ -101,4 +102,18 @@
+@@ -101,4 +102,20 @@
          case .chatFolders:
              let controller = self.context.sharedContext.makeFilterSettingsController(context: self.context, modal: false, scrollToTags: false, dismissed: nil)
              push(controller)
@@ -187,10 +187,12 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Pe
 +            rafGramWireTools(account: self.context.account)
 +            let rafGramSettings = RafGramSettingsViewController()
 +            RafGramWave2Tools.installToolsButton(on: rafGramSettings)
-+            // RafGramSettingsViewController is a UITableViewController,
-+            // not a Display ViewController: push it on the navigation
-+            // controller, as the profile path (patch 0003) does.
-+            self.controller?.navigationController?.pushViewController(rafGramSettings, animated: true)
++            // RafGramSettingsViewController is a plain
++            // UITableViewController, not a Display ViewController:
++            // Telegram's custom navigation stack must not host it
++            // (immediate crash on open, v0.3.0). Present it modally
++            // in its own navigation controller instead.
++            self.controller?.present(UINavigationController(rootViewController: rafGramSettings), animated: true)
          case .notificationsAndSounds:
 @@ -233,14 +247,19 @@
                  var maximumAvailableAccounts: Int = 3
