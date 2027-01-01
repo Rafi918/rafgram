@@ -87,3 +87,5 @@ or entitlement impersonation. Fewest legitimate taps, in order:
 5. `tg://` registration is contested with the official app; behaviour is
    tested on device, never promised.
 All link forms are handled: channel, message, invite, bot, username.
+
+Architecture inputs and adopted/rejected external-report ideas: see docs/ARCHITECTURE_NOTES.md.
