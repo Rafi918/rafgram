@@ -1,0 +1,45 @@
+diff --git a/submodules/Display/Source/Font.swift b/submodules/Display/Source/Font.swift
+--- a/submodules/Display/Source/Font.swift
++++ b/submodules/Display/Source/Font.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import UIKit
++import RafGramKit
+ 
+ public struct Font {
+     public enum Design {
+@@ -160,7 +161,24 @@
+     private static let cache = Cache()
+     
+     public static func with(size: CGFloat, design: Design = .regular, weight: Weight = .regular, width: Width = .standard, traits: Traits = []) -> UIFont {
+-        let key = "\(size)_\(design.key)_\(weight.key)_\(width.key)_\(traits.rawValue)"
++        // RafGram font control: always-bold / weight / size / Arabic font.
++        let rafPrefs = RafGramStore.shared.fontPrefs
++        var size = size
++        var weight = weight
++        if rafPrefs.alwaysBold {
++            weight = .bold
++        } else if rafPrefs.weight > 0 && weight == .regular {
++            weight = [.regular, .medium, .semibold, .bold, .heavy][min(4, rafPrefs.weight)]
++        }
++        size = max(10.0, min(34.0, size + CGFloat(rafPrefs.sizeDelta)))
++        if !rafPrefs.arabicFont.isEmpty, design == .regular,
++           let arabic = UIFont(name: rafPrefs.arabicFont, size: size) {
++            if rafPrefs.alwaysBold, let bold = UIFont(name: rafPrefs.arabicFont + "-Bold", size: size) {
++                return bold
++            }
++            return arabic
++        }
++        let key = "\(size)_\(design.key)_\(weight.key)_\(width.key)_\(traits.rawValue)_\(rafPrefs.alwaysBold)_\(rafPrefs.weight)_\(rafPrefs.sizeDelta)_\(rafPrefs.arabicFont)"
+         
+         if let cachedFont = self.cache.get(key) {
+             return cachedFont
+@@ -289,7 +307,7 @@
+     }
+     
+     public static func regular(_ size: CGFloat) -> UIFont {
+-        return UIFont.systemFont(ofSize: size)
++        return self.with(size: size)
+     }
+     
+     public static func medium(_ size: CGFloat) -> UIFont {

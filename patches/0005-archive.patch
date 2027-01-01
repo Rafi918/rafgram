@@ -1,0 +1,57 @@
+diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
+--- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
++++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
+@@ -4,6 +4,7 @@
+ internal import TelegramApi
+ import MtProtoKit
+ import EncryptionProvider
++import RafGramKit
+ 
+ /// Messages: added (to a history, scheduled, quick replies), edited and deleted, and ephemeral replacements; what hangs
+ /// off a message: polls, media and web pages, pins, views, reactions, transcriptions, extended media; drafts and
+@@ -325,6 +326,14 @@
+     }
+     
+     func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
++        if RafGramStore.shared.isOn(.keepDeleted) {
++            for id in transaction.messageIdsForGlobalIds(ids) where id.peerId.namespace != Namespaces.Peer.SecretChat {
++                if let message = transaction.getMessage(id) {
++                    RafGramStore.shared.archive(.init(peerId: id.peerId.toInt64(), messageId: id.id,
++                                                      kind: "deleted", text: message.text))
++                }
++            }
++        }
+         // An id that names no stored message names no chat: the counters that could count it are forgotten.
+         let attributed = transaction.messageIdsForGlobalIds(ids).count
+         var resourceIds: [MediaResourceId] = []
+@@ -341,6 +350,16 @@
+     }
+     
+     func applyDeleteMessages(_ ids: [MessageId]) {
++        // RafGram: snapshot into the encrypted vault before deletion.
++        // Secret chats are structurally excluded (namespace check).
++        if RafGramStore.shared.isOn(.keepDeleted) {
++            for id in ids where id.peerId.namespace != Namespaces.Peer.SecretChat {
++                if let message = transaction.getMessage(id) {
++                    RafGramStore.shared.archive(.init(peerId: id.peerId.toInt64(), messageId: id.id,
++                                                      kind: "deleted", text: message.text))
++                }
++            }
++        }
+         _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, manualAddMessageThreadStatsDifference: { id, add, remove in
+             self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
+         })
+@@ -361,6 +380,13 @@
+     }
+     
+     func applyEditMessage(_ id: MessageId, _ message: StoreMessage) {
++        // RafGram: keep the pre-edit text in the encrypted vault.
++        if RafGramStore.shared.isOn(.keepEdited), id.peerId.namespace != Namespaces.Peer.SecretChat,
++           let previous = transaction.getMessage(id), previous.text != message.text {
++            RafGramStore.shared.archive(.init(peerId: id.peerId.toInt64(), messageId: id.id,
++                                              kind: "edited", text: message.text,
++                                              editedFromText: previous.text))
++        }
+         var generatedEvent: (reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)?
+         transaction.updateMessage(id, update: { previousMessage in
+             let peers: [PeerId:Peer] = previousMessage.peers.reduce([:], { current, value in

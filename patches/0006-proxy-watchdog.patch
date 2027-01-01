@@ -1,0 +1,113 @@
+diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/TelegramCore/Sources/Network/Network.swift
+--- a/submodules/TelegramCore/Sources/Network/Network.swift
++++ b/submodules/TelegramCore/Sources/Network/Network.swift
+@@ -11,6 +11,7 @@
+ #endif
+ 
+ import EncryptionProvider
++import RafGramKit
+ 
+ public enum ConnectionStatus: Equatable {
+     case waitingForNetwork
+@@ -1015,6 +1016,89 @@
+     public func dropConnectionStatus() {
+         _connectionStatus.set(.single(.waitingForNetwork))
+     }
++
++    // RafGram: soft-reset the main session transport (pause drops it,
++    // resume rebuilds it) without dropping auth.
++    public func rafGramSoftResetConnection() {
++        self.mainSession.setPaused(true)
++        Queue.mainQueue().after(0.5) { [weak self] in
++            self?.mainSession.setPaused(false)
++        }
++    }
++
++    private static var rafGramWatchdogDisposable: Disposable?
++
++    // RafGram: wire the anti-stuck-"Updating" watchdog + proxy pool to
++    // this account's network. Failover rotates configured servers, then
++    // falls back to direct; health uses the real MTProto handshake check.
++    public func rafGramStartWatchdog(accountManager: AccountManager<TelegramAccountManagerTypes>) {
++        let network = self
++        RafGramProxyWatchdog.shared.softReset = { [weak network] in
++            network?.rafGramSoftResetConnection()
++        }
++        RafGramProxyWatchdog.shared.failoverToNextPath = {
++            RafGramProxyPool.shared.failover(reasonAr: "تعليق الاتصال")
++        }
++        RafGramProxyPool.shared.activate = { entry in
++            let _ = updateProxySettingsInteractively(accountManager: accountManager) { current in
++                var updated = current
++                if let entry = entry, let secret = MTProxySecret.parse(entry.secretHex) {
++                    let server = ProxyServerSettings(host: entry.server, port: Int32(entry.port),
++                                                     connection: .mtp(secret: secret.serialize()))
++                    if !updated.servers.contains(server) {
++                        updated.servers.append(server)
++                    }
++                    updated.activeServer = server
++                    updated.enabled = true
++                } else {
++                    updated.enabled = false
++                    updated.activeServer = nil
++                }
++                return updated
++            }.startStandalone()
++        }
++        RafGramProxyPool.shared.healthCheck = { [weak network] entry, completion in
++            guard let network = network, let secret = MTProxySecret.parse(entry.secretHex) else {
++                completion(nil)
++                return
++            }
++            let server = ProxyServerSettings(host: entry.server, port: Int32(entry.port),
++                                             connection: .mtp(secret: secret.serialize()))
++            let statuses = ProxyServersStatuses(network: network, servers: .single([server]))
++            var finished = false
++            let _ = (statuses.statuses() |> deliverOnMainQueue).startStandalone(next: { map in
++                guard !finished, let status = map[server] else { return }
++                switch status {
++                case let .available(rtt):
++                    finished = true
++                    completion(rtt * 1000.0)
++                case .notAvailable:
++                    finished = true
++                    completion(nil)
++                case .checking:
++                    break
++                }
++            })
++            Queue.mainQueue().after(8.0) {
++                if !finished {
++                    finished = true
++                    completion(nil)
++                }
++            }
++        }
++        Network.rafGramWatchdogDisposable?.dispose()
++        Network.rafGramWatchdogDisposable = (self.connectionStatus |> deliverOnMainQueue).startStandalone(next: { status in
++            switch status {
++            case .online:
++                RafGramProxyWatchdog.shared.noteProgress()
++            case .updating, .connecting:
++                RafGramProxyWatchdog.shared.noteUpdating()
++            case .waitingForNetwork:
++                break
++            }
++        })
++        RafGramProxyWatchdog.shared.start()
++    }
+     
+     public let shouldKeepConnection = Promise<Bool>(false)
+     private let shouldKeepConnectionDisposable = MetaDisposable()
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+@@ -210,7 +210,7 @@
+             self.trimPush(context.sharedContext.makeSetupTwoFactorAuthController(context: context))
+         case .rafgram:
+             RafGramStore.shared.accountKey = "\(context.account.peerId.toInt64())"
+-            RafGramProxyWatchdog.shared.start()
++            context.account.network.rafGramStartWatchdog(accountManager: context.sharedContext.accountManager)
+             self.navigationController?.pushViewController(RafGramSettingsViewController(), animated: true)
+         case .dataAndStorage:
+             self.trimPush(dataAndStorageController(context: context))

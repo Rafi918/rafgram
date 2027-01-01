@@ -1,0 +1,62 @@
+diff --git a/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift b/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
+--- a/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
++++ b/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
+@@ -132,6 +132,7 @@
+     case askQuestion
+     case faq
+     case features
++    case rafgram
+ }
+ 
+ /// What the Settings list's rows depend on, as plain values (from `PeerInfoScreenData` and its `globalSettings`, the
+@@ -211,7 +212,7 @@
+     shortcuts.append(.chatFolders)
+     rows[.shortcuts] = shortcuts
+ 
+-    rows[.advanced] = [.notifications(warning: f.notificationsWarning), .privacy, .dataAndStorage, .appearance, .powerSaving(isOn: f.powerSavingOn), .language]
++    rows[.advanced] = [.rafgram, .notifications(warning: f.notificationsWarning), .privacy, .dataAndStorage, .appearance, .powerSaving(isOn: f.powerSavingOn), .language]
+ 
+     var payment: [SettingsRow] = []
+     let showsPremium = !f.premiumDisabled || f.contextIsPremium
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
+@@ -209,6 +209,8 @@
+                     cardRows.append(disclosure("chatFolders", icon: PresentationResourcesSettings.chatFolders, title: strings.Settings_ChatFolders, destination: .chatFolders))
+                 case let .notifications(warning):
+                     cardRows.append(disclosure("notifications", icon: PresentationResourcesSettings.notifications, title: strings.Settings_NotificationsAndSounds, value: warning ? .roundBadge("!", theme.list.itemDestructiveColor) : .none, valueAccessibilityText: warning ? strings.VoiceOver_TabBar_AttentionRequired : nil, destination: .notificationsAndSounds))
++                case .rafgram:
++                    cardRows.append(disclosure("rafgram", icon: PresentationResourcesSettings.security, title: "RafGram", destination: .rafgram))
+                 case .privacy:
+                     cardRows.append(disclosure("privacy", icon: PresentationResourcesSettings.security, title: strings.Settings_PrivacySettings, destination: .privacyAndSecurity))
+                 case .dataAndStorage:
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+@@ -20,6 +20,7 @@
+ import UndoUI
+ import PeerNameColorScreen
+ import SettingsModel
++import RafGramKit
+ 
+ /// Where a Settings row (or one of its actions) goes: today's `PeerInfoSettingsSection` (`PeerInfoScreen.swift`), for
+ /// the Settings tab.
+@@ -61,6 +62,7 @@
+     case stars
+     case ton
+     case wallet
++    case rafgram
+ }
+ 
+ /// Today's Settings destinations (`PeerInfoScreenSettingsActions.swift`'s `openSettings(section:)`, ported to the Settings
+@@ -206,6 +208,10 @@
+                 let _ = context.engine.notices.dismissServerProvidedSuggestion(suggestion: ServerProvidedSuggestion.setupPassword.id).startStandalone()
+             })
+             self.trimPush(context.sharedContext.makeSetupTwoFactorAuthController(context: context))
++        case .rafgram:
++            RafGramStore.shared.accountKey = "\(context.account.peerId.toInt64())"
++            RafGramProxyWatchdog.shared.start()
++            self.navigationController?.pushViewController(RafGramSettingsViewController(), animated: true)
+         case .dataAndStorage:
+             self.trimPush(dataAndStorageController(context: context))
+         case .appearance:

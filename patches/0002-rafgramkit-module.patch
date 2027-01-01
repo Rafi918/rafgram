@@ -1,0 +1,49 @@
+diff --git a/RafGramKit/BUILD b/RafGramKit/BUILD
+new file mode 100644
+--- /dev/null
++++ b/RafGramKit/BUILD
+@@ -0,0 +1,11 @@
++load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
++
++# RafGramKit: RafGram's own code (flags, encrypted vault, Arabic settings,
++# proxy pool/watchdog, font + wallpaper control). Copied into the upstream
++# tree by the build workflow before patches are applied.
++swift_library(
++    name = "RafGramKit",
++    module_name = "RafGramKit",
++    srcs = glob(["*.swift"]),
++    visibility = ["//visibility:public"],
++)
+diff --git a/submodules/TelegramCore/BUILD b/submodules/TelegramCore/BUILD
+--- a/submodules/TelegramCore/BUILD
++++ b/submodules/TelegramCore/BUILD
+@@ -36,6 +36,7 @@
+         "//submodules/TelegramCore/FlatBuffers",
+         "//submodules/TelegramCore/FlatSerialization",
+         "//submodules/MurMurHash32",
++        "//RafGramKit:RafGramKit",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/Display/BUILD b/submodules/Display/BUILD
+--- a/submodules/Display/BUILD
++++ b/submodules/Display/BUILD
+@@ -20,6 +20,7 @@
+     	"//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
+         "//submodules/Markdown:Markdown",
+         "//submodules/AsyncDisplayKit:AsyncDisplayKit",
++        "//RafGramKit:RafGramKit",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/BUILD b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/BUILD
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/BUILD
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/BUILD
+@@ -63,6 +63,7 @@
+         "//submodules/PasswordSetupUI",
+         "//submodules/InstantPageCache",
+         "//submodules/TelegramUI/Components/Settings/SettingsModel",
++        "//RafGramKit:RafGramKit",
+         "//submodules/TelegramUI/Components/MessageWidget/MessageWidget",
+         "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetStorage",
+         "//submodules/TelegramUI/Components/Chat/ChatMessageWidgetBubbleContentNode",

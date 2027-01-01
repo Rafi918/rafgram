@@ -1,9 +1,18 @@
 # RafGram patches
 
-Upstream modifications land here first as reviewed, marked diffs
-(`// RafGram`) before being applied to the imported tree, so upstream
-merges stay auditable. Planned first patches: one RafGram Settings
-section (ItemList), per-account feature switches, connection diagnostics
-screen, proxy health/failover hooks in MtProtoKit/TelegramCore network
-layer. Nothing in this folder is claimed as built or tested until the
-Actions build and secondary-account test pass.
+Overlay patches applied in filename order by the build workflow
+(`git apply --check` then `git apply`) onto pinned Telegram-iOS 13.5.
+RafGramKit/ is copied into the tree first (patch 0002 adds its BUILD).
+
+- 0001 identity (RafGram name, rafgram:// scheme, icon) + extensions
+  (ShareExtension always kept, NotificationService kept, rest stripped)
+- 0002 RafGramKit Bazel module + deps
+- 0003 one Arabic Settings section row
+- 0004 ghost read (both paths) / typing / online / stories
+- 0005 deleted/edited encrypted archive capture (secret chats excluded)
+- 0006 proxy watchdog + pool adapter (soft reset, failover, direct)
+- 0007 font control (always-bold, weight, size, Arabic fonts)
+- 0008 unlimited local accounts
+
+Status and honest limits: docs/WAVE1_AR.md. Nothing is claimed working
+until the Bitrise build and secondary-account test pass.

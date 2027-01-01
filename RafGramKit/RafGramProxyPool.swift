@@ -1,0 +1,163 @@
+// RafGram — trusted proxy pool with automatic failover.
+// Import only: tg://proxy and https://t.me/proxy links the user pastes.
+// No bundled public proxies. Secrets are stored on-device only, never
+// logged, never synced, and shown masked. Health checks are injected by
+// the upstream adapter (real MTProto req_pq handshake via
+// ProxyServersStatuses), this file is pure logic + storage.
+
+import Foundation
+
+public struct RafGramProxyEntry: Codable, Identifiable, Equatable {
+    public var id: String { "\(server):\(port)" }
+    public var server: String
+    public var port: Int
+    public var secretHex: String   // on-device only; never log this value
+    public var label: String
+    public var ewmaMs: Double?
+    public var consecutiveFailures: Int = 0
+    public var lastOkAt: Date?
+    public var addedAt: Date = Date()
+
+    public var maskedLabel: String {
+        "\(label.isEmpty ? server : label) · \(port)"
+    }
+    public var isCircuitOpen: Bool { consecutiveFailures >= 3 }
+    public var score: Double {
+        // Lower is better: latency plus failure penalty.
+        (ewmaMs ?? 1500) + Double(consecutiveFailures) * 800
+    }
+}
+
+public enum RafGramProxyImport {
+    /// Parses tg://proxy?server=&port=&secret= and
+    /// https://t.me/proxy?server=&port=&secret= (also socks links).
+    /// Returns nil for anything else. The secret is never printed.
+    public static func parse(_ raw: String) -> RafGramProxyEntry? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let comps = URLComponents(string: trimmed),
+              let host = comps.host?.lowercased(),
+              host == "proxy" || host == "t.me" || host == "telegram.me" else { return nil }
+        let items = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).compactMap { item in
+            item.value.map { (item.name.lowercased(), $0) }
+        })
+        guard let server = items["server"], !server.isEmpty,
+              let portText = items["port"], let port = Int(portText), (1...65535).contains(port),
+              let secret = items["secret"], secret.count >= 16 else { return nil }
+        return RafGramProxyEntry(server: server, port: port, secretHex: secret,
+                                 label: items["label"] ?? "")
+    }
+
+    public static func parseMany(_ text: String) -> [RafGramProxyEntry] {
+        text.split(whereSeparator: { $0.isWhitespace })
+            .compactMap { parse(String($0)) }
+    }
+}
+
+public final class RafGramProxyPool {
+    public static let shared = RafGramProxyPool()
+    private let key = "rafgram.proxyPool.v1"
+    private let lock = NSLock()
+
+    /// Injected by upstream adapter: real MTProto handshake check.
+    /// Completion receives latency ms, or nil when unreachable.
+    public var healthCheck: ((RafGramProxyEntry, @escaping (Double?) -> Void) -> Void)?
+    /// Injected by upstream adapter: activate entry (nil = direct).
+    public var activate: ((RafGramProxyEntry?) -> Void)?
+
+    public private(set) var entries: [RafGramProxyEntry] = []
+    public private(set) var activeId: String?
+    public private(set) var statusAr: String = "مباشر بدون بروكسي"
+
+    private init() { load() }
+
+    private func load() {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([RafGramProxyEntry].self, from: data) else { return }
+        entries = decoded
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(entries) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    @discardableResult
+    public func importLinks(_ text: String) -> Int {
+        let parsed = RafGramProxyImport.parseMany(text)
+        lock.lock()
+        for entry in parsed where !entries.contains(where: { $0.id == entry.id }) {
+            entries.append(entry)
+        }
+        save(); lock.unlock()
+        return parsed.count
+    }
+
+    public func remove(id: String) {
+        lock.lock(); entries.removeAll { $0.id == id }; save(); lock.unlock()
+    }
+
+    public var ranked: [RafGramProxyEntry] {
+        entries.sorted { $0.score < $1.score }
+    }
+
+    /// Check every entry with the injected MTProto handshake, then rank.
+    public func checkAll(completion: @escaping () -> Void) {
+        guard let healthCheck = healthCheck, !entries.isEmpty else { completion(); return }
+        let group = DispatchGroup()
+        for entry in entries {
+            group.enter()
+            healthCheck(entry) { [weak self] ms in
+                self?.record(id: entry.id, latencyMs: ms)
+                group.leave()
+            }
+        }
+        group.notify(queue: .main, execute: completion)
+    }
+
+    public func record(id: String, latencyMs: Double?) {
+        lock.lock()
+        if let i = entries.firstIndex(where: { $0.id == id }) {
+            if let ms = latencyMs {
+                let old = entries[i].ewmaMs ?? ms
+                entries[i].ewmaMs = old * 0.7 + ms * 0.3
+                entries[i].consecutiveFailures = 0
+                entries[i].lastOkAt = Date()
+            } else {
+                entries[i].consecutiveFailures += 1
+            }
+            save()
+        }
+        lock.unlock()
+    }
+
+    /// Pick the best healthy entry; fall back to direct when none works.
+    public func failover(reasonAr: String) {
+        let candidates = ranked.filter { !$0.isCircuitOpen && $0.id != activeId }
+        if let best = candidates.first {
+            activeId = best.id
+            statusAr = "بدّلنا إلى \(best.maskedLabel) — \(reasonAr)"
+            activate?(best)
+        } else {
+            activeId = nil
+            statusAr = "رجعنا للمباشر — \(reasonAr)"
+            activate?(nil)
+        }
+        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+    }
+
+    public func activateBest() {
+        checkAll { [weak self] in
+            guard let self = self else { return }
+            if let best = self.ranked.first(where: { !$0.isCircuitOpen }) {
+                self.activeId = best.id
+                self.statusAr = "متصل عبر \(best.maskedLabel)"
+                self.activate?(best)
+            } else {
+                self.activeId = nil
+                self.statusAr = "مباشر بدون بروكسي"
+                self.activate?(nil)
+            }
+        }
+    }
+}

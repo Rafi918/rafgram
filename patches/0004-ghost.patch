@@ -1,0 +1,108 @@
+diff --git a/submodules/TelegramCore/Sources/State/SynchronizePeerReadState.swift b/submodules/TelegramCore/Sources/State/SynchronizePeerReadState.swift
+--- a/submodules/TelegramCore/Sources/State/SynchronizePeerReadState.swift
++++ b/submodules/TelegramCore/Sources/State/SynchronizePeerReadState.swift
+@@ -2,6 +2,7 @@
+ import Postbox
+ internal import TelegramApi
+ import SwiftSignalKit
++import RafGramKit
+ 
+ 
+ private enum PeerReadStateMarker: Equatable {
+@@ -282,6 +283,10 @@
+ }
+ 
+ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager: AccountStateManager, peerId: PeerId, readState: PeerReadState) -> Signal<PeerReadState, PeerReadStateValidationError> {
++    // RafGram ghost read: keep the local read mark, never tell the server.
++    if RafGramStore.shared.isOn(.ghostRead) {
++        return .single(readState)
++    }
+     if peerId.namespace == Namespaces.Peer.SecretChat {
+         // Decide whether a request is needed before looking the peer up: inputSecretChat fails
+         // with .retry when the peer is not a TelegramSecretChat, which would respin an operation
+diff --git a/submodules/TelegramCore/Sources/State/Core/SyncCoreReadStateExecutors.swift b/submodules/TelegramCore/Sources/State/Core/SyncCoreReadStateExecutors.swift
+--- a/submodules/TelegramCore/Sources/State/Core/SyncCoreReadStateExecutors.swift
++++ b/submodules/TelegramCore/Sources/State/Core/SyncCoreReadStateExecutors.swift
+@@ -3,6 +3,7 @@
+ import SwiftSignalKit
+ internal import TelegramApi
+ import MtProtoKit
++import RafGramKit
+ 
+ // The read state's machine's executors on the core path (M6a, `docs/state-sync.md`, "The core path"). A slot is a chat
+ // (Postbox's synchronize-read-state table: a push of the local read state, or a validation) or a thread of one (a forum
+@@ -139,6 +140,10 @@
+             return .single(.pushed(content: SyncCoreReadStateAnswerBox(.nothing)))
+         }
+         let pushed = SyncCoreReadStateAnswerBox(.pushed(namespace: namespace, state: readState))
++        // RafGram ghost read (SyncCore path): report pushed, send nothing.
++        if RafGramStore.shared.isOn(.ghostRead) {
++            return .single(.pushed(content: pushed))
++        }
+         let sent: Signal<Void, SyncCoreRequestError>
+         if peerId.namespace == Namespaces.Peer.SecretChat {
+             // A read date of zero (nothing read yet, or a push no read accompanied) is not one the server takes
+diff --git a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
+--- a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
+@@ -3,6 +3,7 @@
+ import SwiftSignalKit
+ internal import TelegramApi
+ import MtProtoKit
++import RafGramKit
+ 
+ 
+ public struct PeerActivitySpace: Hashable {
+@@ -142,6 +143,10 @@
+ }
+ 
+ private func requestActivity(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, threadId: Int64?, activity: PeerInputActivity?) -> Signal<Void, NoError> {
++    // RafGram ghost typing: never send typing/activity actions.
++    if RafGramStore.shared.isOn(.ghostTyping) {
++        return .complete()
++    }
+     return postbox.transaction { transaction -> Signal<Void, NoError> in
+         if let peer = transaction.getPeer(peerId) {
+             if peerId == accountPeerId {
+diff --git a/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift b/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
+--- a/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
+@@ -3,6 +3,7 @@
+ import Postbox
+ import SwiftSignalKit
+ import MtProtoKit
++import RafGramKit
+ 
+ private typealias SignalKitTimer = SwiftSignalKit.Timer
+ 
+@@ -43,6 +44,8 @@
+     }
+     
+     private func updatePresence(_ isOnline: Bool) {
++        // RafGram ghost online: always report offline, never online.
++        let isOnline = isOnline && !RafGramStore.shared.isOn(.ghostOnline)
+         let request: Signal<Api.Bool, MTRpcError>
+         if isOnline {
+             let timer = SignalKitTimer(timeout: 30.0, repeat: false, completion: { [weak self] in
+diff --git a/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift b/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
+--- a/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
++++ b/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
+@@ -3,6 +3,7 @@
+ import SwiftSignalKit
+ internal import TelegramApi
+ import MtProtoKit
++import RafGramKit
+ 
+ private final class ManagedSynchronizeViewStoriesOperationsHelper {
+     /// The running entry of each peer, by its merged index, and its run.
+@@ -133,6 +134,10 @@
+ }
+ 
+ private func pushStoriesAreSeen(postbox: Postbox, network: Network, stateManager: AccountStateManager, peer: Peer, operation: SynchronizeViewStoriesOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
++    // RafGram ghost stories: never report story views.
++    if RafGramStore.shared.isOn(.ghostStories) {
++        return .complete()
++    }
+     guard let inputPeer = apiInputPeer(peer) else {
+         return .complete()
+     }

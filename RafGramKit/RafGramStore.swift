@@ -1,0 +1,231 @@
+// RafGram — per-account feature store + encrypted local archive vault.
+// Risky features default OFF. Archive is AES-GCM encrypted with a key kept
+// in the Keychain (this device only); secret chats are never archived.
+
+import Foundation
+import CryptoKit
+import Security
+
+public enum RafGramFeature: String, CaseIterable {
+    case ghostRead, ghostTyping, ghostOnline, ghostStories
+    case keepDeleted, keepEdited, saveViewOnce, saveRestricted
+    case proxyWatchdog, hideSponsored, hideStories, hiddenChats, chatLock, templates, reminders, downloadManager, superSearch, translation, unlimitedAccounts
+
+    public var titleAr: String {
+        switch self {
+        case .ghostRead: return "إخفاء قراءتي"
+        case .ghostTyping: return "إخفاء الكتابة"
+        case .ghostOnline: return "إخفاء ظهوري"
+        case .ghostStories: return "إخفاء مشاهدة القصص"
+        case .keepDeleted: return "حفظ الرسائل المحذوفة"
+        case .keepEdited: return "حفظ تعديلات الرسائل"
+        case .saveViewOnce: return "حفظ المرة الواحدة"
+        case .saveRestricted: return "حفظ المحتوى المقيد"
+        case .proxyWatchdog: return "مراقب الاتصال والبروكسي"
+        case .hideSponsored: return "إخفاء الإعلانات"
+        case .hideStories: return "إخفاء القصص"
+        case .hiddenChats: return "المحادثات المخفية"
+        case .chatLock: return "قفل المحادثات"
+        case .templates: return "قوالب الرد السريع"
+        case .reminders: return "التذكيرات"
+        case .downloadManager: return "مدير التنزيل"
+        case .superSearch: return "البحث الخارق المحلي"
+        case .translation: return "الترجمة داخل المحادثة"
+        case .unlimitedAccounts: return "حسابات بلا حد"
+        }
+    }
+
+    public var detailAr: String {
+        switch self {
+        case .ghostRead: return "لا يصل الطرف الآخر تأكيد قراءة"
+        case .ghostTyping: return "لا تظهر حالة «يكتب…»"
+        case .ghostOnline: return "يبقى آخر ظهور مخفياً قدر الإمكان"
+        case .ghostStories: return "مشاهدة القصص دون تسجيل مشاهدة"
+        case .keepDeleted: return "المحذوف يبقى ظاهراً عندك بمكانه"
+        case .keepEdited: return "عرض النص قبل التعديل وبعده"
+        case .saveViewOnce: return "وسائط المرة الواحدة تُحفظ بخزنتك"
+        case .saveRestricted: return "حفظ وتوجيه المحتوى المقيد"
+        case .proxyWatchdog: return "إصلاح التعليق على «يتم التحديث» تلقائياً"
+        case .hideSponsored: return "إخفاء الرسائل الممولة بالقنوات"
+        case .hideStories: return "إخفاء شريط القصص من القائمة"
+        case .hiddenChats: return "إخفاء محادثات خلف قفل الجهاز"
+        case .chatLock: return "بصمة أو رمز قبل فتح محادثة"
+        case .templates: return "نصوص جاهزة ترسلها بضغطة"
+        case .reminders: return "تذكير بأي رسالة بوقتها"
+        case .downloadManager: return "قائمة تنزيل بحدود سرعة وشبكة"
+        case .superSearch: return "بحث بمحادثاتك وأرشيفك على الجهاز"
+        case .translation: return "ترجمة الرسائل دون مغادرة المحادثة"
+        case .unlimitedAccounts: return "تجاوز حد الحسابات المعتاد"
+        }
+    }
+
+    /// On by default only for the connection watchdog (safe, no Terms risk).
+    public var defaultOn: Bool { self == .proxyWatchdog }
+    public var isRisky: Bool { ![.proxyWatchdog, .hideStories, .templates, .reminders, .downloadManager, .superSearch, .translation].contains(self) }
+}
+
+public final class RafGramStore {
+    public static let shared = RafGramStore()
+    private let defaults: UserDefaults
+    private let lock = NSLock()
+
+    /// Account key is set by the app when an account becomes active;
+    /// flags and archive are scoped per account.
+    public var accountKey: String = "default" {
+        didSet { NotificationCenter.default.post(name: .rafGramAccountChanged, object: nil) }
+    }
+
+    private init() {
+        // App group may be unavailable under free signing; fall back safely.
+        self.defaults = UserDefaults(suiteName: "group.me.devrafi.rafgram") ?? .standard
+    }
+
+    private func key(_ feature: RafGramFeature) -> String {
+        "rafgram.\(accountKey).\(feature.rawValue)"
+    }
+
+    public func isOn(_ feature: RafGramFeature) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if defaults.object(forKey: key(feature)) == nil { return feature.defaultOn }
+        return defaults.bool(forKey: key(feature))
+    }
+
+    public func set(_ feature: RafGramFeature, on: Bool) {
+        lock.lock(); defaults.set(on, forKey: key(feature)); lock.unlock()
+        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+    }
+
+    // MARK: - Encrypted archive vault (deleted / edited / view-once)
+
+    public struct ArchiveEntry: Codable, Identifiable {
+        public var id: String            // "\(peerId):\(messageId)"
+        public var peerId: Int64
+        public var messageId: Int32
+        public var kind: String          // deleted | edited | viewOnce
+        public var text: String
+        public var mediaFileName: String?
+        public var capturedAt: Date
+        public var editedFromText: String?
+        public init(peerId: Int64, messageId: Int32, kind: String, text: String,
+                    mediaFileName: String? = nil, editedFromText: String? = nil) {
+            self.id = "\(peerId):\(messageId):\(kind)"
+            self.peerId = peerId; self.messageId = messageId; self.kind = kind
+            self.text = text; self.mediaFileName = mediaFileName
+            self.capturedAt = Date(); self.editedFromText = editedFromText
+        }
+    }
+
+    private var vaultDir: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("RafGramVault/\(accountKey)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                 attributes: [.protectionKey: FileProtectionType.complete])
+        return dir
+    }
+
+    private func vaultKey() -> SymmetricKey {
+        let tag = "me.devrafi.rafgram.vault.\(accountKey)"
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrAccount as String: tag,
+                                    kSecReturnData as String: true]
+        var item: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+           let data = item as? Data, data.count == 32 {
+            return SymmetricKey(data: data)
+        }
+        let key = SymmetricKey(size: .bits256)
+        let raw = key.withUnsafeBytes { Data($0) }
+        let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrAccount as String: tag,
+                                  kSecValueData as String: raw,
+                                  kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        SecItemAdd(add as CFDictionary, nil)
+        return key
+    }
+
+    private func seal(_ data: Data) -> Data? {
+        guard let box = try? AES.GCM.seal(data, using: vaultKey()) else { return nil }
+        return box.combined
+    }
+
+    private func open(_ data: Data) -> Data? {
+        guard let box = try? AES.GCM.SealedBox(combined: data) else { return nil }
+        return try? AES.GCM.open(box, using: vaultKey())
+    }
+
+    public func archive(_ entry: ArchiveEntry) {
+        guard let json = try? JSONEncoder().encode(entry), let sealed = seal(json) else { return }
+        let name = entry.id.replacingOccurrences(of: ":", with: "_") + ".vault"
+        try? sealed.write(to: vaultDir.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
+    }
+
+    public func archiveMedia(_ data: Data, name: String) -> String? {
+        guard let sealed = seal(data) else { return nil }
+        let file = name + ".vault"
+        do {
+            try sealed.write(to: vaultDir.appendingPathComponent(file), options: [.atomic, .completeFileProtection])
+            return file
+        } catch { return nil }
+    }
+
+    public func entries() -> [ArchiveEntry] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: vaultDir, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "vault" && !$0.lastPathComponent.contains(".media.") }
+            .compactMap { url in
+                guard let sealed = try? Data(contentsOf: url), let json = open(sealed) else { return nil }
+                return try? JSONDecoder().decode(ArchiveEntry.self, from: json)
+            }
+            .sorted { $0.capturedAt > $1.capturedAt }
+    }
+
+    public func entry(peerId: Int64, messageId: Int32) -> ArchiveEntry? {
+        entries().first { $0.peerId == peerId && $0.messageId == messageId }
+    }
+
+    public func wipeArchive() {
+        try? FileManager.default.removeItem(at: vaultDir)
+    }
+}
+
+public extension Notification.Name {
+    static let rafGramFlagsChanged = Notification.Name("rafgram.flagsChanged")
+    static let rafGramAccountChanged = Notification.Name("rafgram.accountChanged")
+}
+
+// MARK: - Font control (always-bold, weight, size, Arabic font, line spacing)
+
+public struct RafGramFontPrefs: Codable, Equatable {
+    public var alwaysBold: Bool = false
+    public var weight: Int = 0          // 0 regular, 1 medium, 2 semibold, 3 bold, 4 heavy
+    public var sizeDelta: Double = 0    // -3 ... +6 pt, applied with caps
+    public var arabicFont: String = ""  // "" = system; else UIFont name
+    public var lineSpacing: Double = 0  // 0 ... 8 pt extra
+    public init() {}
+
+    public static let arabicFonts: [(name: String, titleAr: String)] = [
+        ("", "خط النظام"),
+        ("GeezaPro", "جيزة"),
+        ("AlNile", "النيل"),
+        ("Damascus", "دمشق"),
+        ("Baghdad", "بغداد"),
+        ("KufiStandardGK", "كوفي"),
+    ]
+}
+
+public extension RafGramStore {
+    var fontPrefs: RafGramFontPrefs {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: "rafgram.fontPrefs"),
+                  let prefs = try? JSONDecoder().decode(RafGramFontPrefs.self, from: data) else {
+                return RafGramFontPrefs()
+            }
+            return prefs
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: "rafgram.fontPrefs")
+            }
+            NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+        }
+    }
+}

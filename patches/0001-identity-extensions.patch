@@ -1,0 +1,64 @@
+diff --git a/Telegram/BUILD b/Telegram/BUILD
+--- a/Telegram/BUILD
++++ b/Telegram/BUILD
+@@ -442,6 +442,7 @@
+             <string>{telegram_bundle_id}.compatibility</string>
+             <key>CFBundleURLSchemes</key>
+             <array>
++                <string>rafgram</string>
+                 <string>tg</string>
+                 <string>tonsite</string>
+                 <string>ton</string>
+@@ -1803,11 +1804,11 @@
+     <key>CFBundleDevelopmentRegion</key>
+     <string>en</string>
+     <key>CFBundleDisplayName</key>
+-    <string>Telegram</string>
++    <string>RafGram</string>
+     <key>CFBundleIdentifier</key>
+     <string>{telegram_bundle_id}</string>
+     <key>CFBundleName</key>
+-    <string>Telegram</string>
++    <string>RafGram</string>
+     <key>CFBundlePackageType</key>
+     <string>APPL</string>
+     <key>CFBundleSignature</key>
+@@ -2071,12 +2072,12 @@
+     extensions = select({
+         ":disableExtensionsSetting": [],
+         "//conditions:default": [
++            # RafGram free-signing build: ShareExtension is essential and
++            # always kept; NotificationService kept for notifications.
++            # Broadcast/Intents/NotificationContent/Widget stripped to save
++            # App IDs (7 -> 3). See docs/EXTENSIONS_AR.md.
+             ":ShareExtension",
+-            ":NotificationContentExtension",
+             ":NotificationServiceExtension" + notificationServiceExtensionVersion,
+-            ":IntentsExtension",
+-            ":WidgetExtension",
+-            ":BroadcastUploadExtension",
+         ] + ([":WidgetRuntimeExtension"] if telegram_has_widget_runtime_extension else []),
+     }),
+     # Embed the in-repo tgwatch watch app (Telegram/WatchApp) under Watch/ only when
+diff --git a/Telegram/Telegram-iOS/Telegram.icon/icon.json b/Telegram/Telegram-iOS/Telegram.icon/icon.json
+--- a/Telegram/Telegram-iOS/Telegram.icon/icon.json
++++ b/Telegram/Telegram-iOS/Telegram.icon/icon.json
+@@ -51,15 +51,15 @@
+             {
+               "value" : {
+                 "linear-gradient" : [
+-                  "display-p3:0.21569,0.68627,0.89020,1.00000",
+-                  "srgb:0.11373,0.57647,0.82353,1.00000"
++                  "display-p3:0.05490,0.30196,0.22745,1.00000",
++                  "srgb:0.76863,0.35294,0.17255,1.00000"
+                 ]
+               }
+             },
+             {
+               "appearance" : "dark",
+               "value" : {
+-                "automatic-gradient" : "srgb:0.00000,0.47843,1.00000,1.00000"
++                "automatic-gradient" : "srgb:0.05490,0.30196,0.22745,1.00000"
+               }
+             }
+           ],
