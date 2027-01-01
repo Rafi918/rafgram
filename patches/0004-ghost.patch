@@ -59,7 +59,7 @@ diff --git a/submodules/TelegramCore/Sources/State/Core/SyncCoreReadStateExecuto
 +        return .single(.pushed(content: SyncCoreReadStateAnswerBox(.threadPushed(maxId: maxId))))
 +    }
      return postbox.transaction { transaction -> SyncCoreThreadReadRequest? in
-@@ -343,13 +352,13 @@
+@@ -341,16 +350,16 @@
          if let threadId = slot.threadId {
              switch request {
              case let .push(mark):
@@ -75,6 +75,9 @@ diff --git a/submodules/TelegramCore/Sources/State/Core/SyncCoreReadStateExecuto
              case .push:
 -                signal = syncCorePeerReadPush(postbox: self.postbox, network: self.network, peerId: slot.peerId, addUpdateGroups: { [weak self] groups in
 +                signal = syncCorePeerReadPush(postbox: self.postbox, network: self.network, accountPeerId: self.accountPeerId, peerId: slot.peerId, addUpdateGroups: { [weak self] groups in
+                     self?.addUpdateGroups(groups)
+                 })
+             case .validate:
 diff --git a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
 --- a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
