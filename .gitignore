@@ -1,0 +1,7 @@
+.DS_Store
+artifacts/
+*.ipa
+*.ipa.sha256
+configuration.json
+*-codesigning/
+telegram-bazel-cache/
