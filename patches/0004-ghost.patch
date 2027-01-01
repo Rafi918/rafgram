@@ -210,3 +210,25 @@ diff --git a/submodules/TelegramUI/BUILD b/submodules/TelegramUI/BUILD
          "//submodules/TelegramCore:TelegramCore",
 +        "//RafGramKit:RafGramKit",
          "//submodules/WebProxyTransport:WebProxyTransport",
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkAllChatsAsRead.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkAllChatsAsRead.swift
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkAllChatsAsRead.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkAllChatsAsRead.swift
+@@ -2,12 +2,17 @@
+ internal import TelegramApi
+ import Postbox
+ import SwiftSignalKit
+ import MtProtoKit
++import RafGramKit
+ 
+ 
+ func _internal_markAllChatsAsRead(postbox: Postbox, network: Network, stateManager: AccountStateManager) -> Signal<Void, NoError> {
++    // RafGram ghost read: "mark all as read" must not leak read receipts.
++    if RafGramStore.shared.isOn(.ghostRead, accountPeerId: stateManager.accountPeerId.toInt64()) {
++        return .complete()
++    }
+     return network.request(Api.functions.messages.getDialogUnreadMarks(flags: 0, parentPeer: nil))
+     |> map(Optional.init)
+     |> `catch` { _ -> Signal<[Api.DialogPeer]?, NoError> in
+         return .single(nil)
+     }
+     |> mapToSignal { result -> Signal<Void, NoError> in

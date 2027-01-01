@@ -32,6 +32,25 @@ forward without source, story saving, download manager with caps,
 bulk actions with rate-limit respect, message-to-image with redaction,
 chat categories.
 
+### Novagram parity (from Rafi's screenshots, 2027-01-01)
+Every feature visible in the six screenshots is registered with an
+Arabic switch, clean-room reimplemented, off by default: unread
+reminder (time+sound), folders, channel history button, auto-accept
+join requests, share-settings link, story saving HD, translate entire
+chats, accent colour, chat lock PIN/biometric, hidden chats via
+long-press title, voice-to-text + recognition language + voice
+translation, CarPlay (entitlement-gated), foreign numbers, disable
+auto-download, ask before sending, text style, auto-text suffix,
+auto-translate, translate button, translation language, ask-to-
+translate on send, new alphabet, auto sticker, heart effect,
+view-once by default, quick menu in chat list, forward without name,
+call recording (both-party consent only), voice changer, save to
+Files, stories panel, mutual contact badge, unlimited pins (1000+,
+local), search settings, all accounts, jump to first message, ghost
+mode button, camera picker, round video back camera / from gallery.
+Status per feature (engine ready vs deep hook pending) lives in
+docs/WAVE3_AR.md; nothing is claimed working before build + device.
+
 ## Wave 4 — RafGram distinction and iPhone
 Iraqi-dialect AI (summarize, translate, transcribe, draft) with the
 user's own key and preview-before-send; super-search over OCR, voice
@@ -89,3 +108,5 @@ or entitlement impersonation. Fewest legitimate taps, in order:
 All link forms are handled: channel, message, invite, bot, username.
 
 Architecture inputs and adopted/rejected external-report ideas: see docs/ARCHITECTURE_NOTES.md.
+
+Full famous-client comparison and missing-feature registry: docs/FEATURE_REGISTRY_SOURCES_AR.md

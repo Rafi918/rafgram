@@ -6,17 +6,52 @@
 // ProxyServersStatuses), this file is pure logic + storage.
 
 import Foundation
+import Security
+
+public enum RafGramProxyKind: String, Codable { case mtproto, socks5 }
 
 public struct RafGramProxyEntry: Codable, Identifiable, Equatable {
-    public var id: String { "\(server):\(port)" }
+    public var id: String { "\(kind.rawValue):\(server):\(port)" }
+    public var kind: RafGramProxyKind = .mtproto
     public var server: String
     public var port: Int
-    public var secretHex: String   // on-device only; never log this value
+    public var secretHex: String   // MTProto secret; Keychain only, never log
+    public var username: String?   // SOCKS5 only; Keychain only
+    public var password: String?   // SOCKS5 only; Keychain only
     public var label: String
     public var ewmaMs: Double?
     public var consecutiveFailures: Int = 0
     public var lastOkAt: Date?
     public var addedAt: Date = Date()
+
+    public init(kind: RafGramProxyKind = .mtproto, server: String, port: Int, secretHex: String,
+                username: String? = nil, password: String? = nil, label: String = "",
+                ewmaMs: Double? = nil, consecutiveFailures: Int = 0, lastOkAt: Date? = nil,
+                addedAt: Date = Date()) {
+        self.kind = kind; self.server = server; self.port = port; self.secretHex = secretHex
+        self.username = username; self.password = password; self.label = label
+        self.ewmaMs = ewmaMs; self.consecutiveFailures = consecutiveFailures
+        self.lastOkAt = lastOkAt; self.addedAt = addedAt
+    }
+
+    // Tolerant decode: entries saved before SOCKS5/Keychain lack new keys.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(RafGramProxyKind.self, forKey: .kind) ?? .mtproto
+        server = try c.decode(String.self, forKey: .server)
+        port = try c.decode(Int.self, forKey: .port)
+        secretHex = try c.decodeIfPresent(String.self, forKey: .secretHex) ?? ""
+        username = try c.decodeIfPresent(String.self, forKey: .username)
+        password = try c.decodeIfPresent(String.self, forKey: .password)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        ewmaMs = try c.decodeIfPresent(Double.self, forKey: .ewmaMs)
+        consecutiveFailures = try c.decodeIfPresent(Int.self, forKey: .consecutiveFailures) ?? 0
+        lastOkAt = try c.decodeIfPresent(Date.self, forKey: .lastOkAt)
+        addedAt = try c.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date()
+    }
+    private enum CodingKeys: String, CodingKey {
+        case kind, server, port, secretHex, username, password, label, ewmaMs, consecutiveFailures, lastOkAt, addedAt
+    }
 
     public var maskedLabel: String {
         "\(label.isEmpty ? server : label) · \(port)"
@@ -36,7 +71,8 @@ public enum RafGramProxyImport {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let comps = URLComponents(string: trimmed),
               let host = comps.host?.lowercased(),
-              host == "proxy" || host == "t.me" || host == "telegram.me" else { return nil }
+              host == "proxy" || host == "socks" || host == "t.me" || host == "telegram.me" else { return nil }
+        let isSocks = host == "socks" || comps.path.lowercased().contains("socks")
         // First value wins: a duplicated query key in a pasted link must
         // not crash the import (Dictionary(uniqueKeysWithValues:) traps).
         var items: [String: String] = [:]
@@ -46,8 +82,13 @@ public enum RafGramProxyImport {
             }
         }
         guard let server = items["server"], !server.isEmpty,
-              let portText = items["port"], let port = Int(portText), (1...65535).contains(port),
-              let secret = items["secret"], secret.count >= 16 else { return nil }
+              let portText = items["port"], let port = Int(portText), (1...65535).contains(port) else { return nil }
+        if isSocks {
+            return RafGramProxyEntry(kind: .socks5, server: server, port: port, secretHex: "",
+                                     username: items["user"], password: items["pass"],
+                                     label: items["label"] ?? "")
+        }
+        guard let secret = items["secret"], secret.count >= 16 else { return nil }
         return RafGramProxyEntry(server: server, port: port, secretHex: secret,
                                  label: items["label"] ?? "")
     }
@@ -75,14 +116,60 @@ public final class RafGramProxyPool {
 
     private init() { load() }
 
+    private struct ProxySecrets: Codable { var secretHex: String; var username: String?; var password: String? }
+    private let secretsTag = "me.devrafi.rafgram.proxySecrets.v1"
+
+    private func loadSecrets() -> [String: ProxySecrets] {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrAccount as String: secretsTag,
+                                    kSecReturnData as String: true]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let decoded = try? JSONDecoder().decode([String: ProxySecrets].self, from: data) else { return [:] }
+        return decoded
+    }
+
+    private func saveSecrets() {
+        let map = Dictionary(uniqueKeysWithValues: entries.map {
+            ($0.id, ProxySecrets(secretHex: $0.secretHex, username: $0.username, password: $0.password))
+        })
+        guard let data = try? JSONEncoder().encode(map) else { return }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrAccount as String: secretsTag]
+        let attrs: [String: Any] = [kSecValueData as String: data,
+                                    kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        if SecItemUpdate(query as CFDictionary, attrs as CFDictionary) == errSecItemNotFound {
+            var add = query; add.merge(attrs) { _, new in new }
+            SecItemAdd(add as CFDictionary, nil)
+        }
+    }
+
     private func load() {
         guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([RafGramProxyEntry].self, from: data) else { return }
+              var decoded = try? JSONDecoder().decode([RafGramProxyEntry].self, from: data) else { return }
+        let secrets = loadSecrets()
+        var migratedPlaintext = false
+        for i in decoded.indices {
+            if let stored = secrets[decoded[i].id] {
+                decoded[i].secretHex = stored.secretHex
+                decoded[i].username = stored.username
+                decoded[i].password = stored.password
+            } else if !decoded[i].secretHex.isEmpty {
+                migratedPlaintext = true // pre-Keychain build: move + scrub below
+            }
+        }
         entries = decoded
+        if migratedPlaintext { save() }
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(entries) {
+        saveSecrets()
+        // UserDefaults holds metadata only — never secrets or passwords.
+        let scrubbed = entries.map { entry -> RafGramProxyEntry in
+            var copy = entry; copy.secretHex = ""; copy.username = nil; copy.password = nil; return copy
+        }
+        if let data = try? JSONEncoder().encode(scrubbed) {
             UserDefaults.standard.set(data, forKey: key)
         }
     }

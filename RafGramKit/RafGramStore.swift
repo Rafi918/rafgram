@@ -10,6 +10,19 @@ public enum RafGramFeature: String, CaseIterable {
     case ghostRead, ghostTyping, ghostOnline, ghostStories
     case keepDeleted, keepEdited, saveViewOnce, saveRestricted
     case proxyWatchdog, hideSponsored, hideStories, hiddenChats, chatLock, templates, reminders, downloadManager, superSearch, translation, unlimitedAccounts
+    case keywordFilters, streamerMode, decoyPIN, chatCategories, bookmarks, forwardNoSource, exportRedaction, callConfirmation
+    case unlimitedPins, unlimitedFolders, pinsFoldersSync
+    // Novagram-parity wave (from Rafi's screenshots, reimplemented cleanly)
+    case unreadReminder, channelHistoryButton, autoAcceptRequests, shareSettingsLink
+    case saveStoriesHD, translateEntireChats, accentColor, hiddenChatsLongPress
+    case voiceToText, translateVoiceMessages, carPlay, foreignNumbers
+    case disableAutoDownload, askBeforeSending, textStyle, autoTextSuffix
+    case autoTranslate, translateButton, askTranslateOnSend, newAlphabet
+    case autoSticker, heartEffect, viewOnceByDefault, quickMenuChatList
+    case callRecording, voiceChanger, saveToFiles, storiesPanel
+    case mutualContactBadge, jumpToFirstMessage, ghostModeButton
+    case cameraPicker, roundVideoBackCamera, roundVideoFromGallery
+    case allAccounts, searchSettings
 
     public var titleAr: String {
         switch self {
@@ -32,6 +45,53 @@ public enum RafGramFeature: String, CaseIterable {
         case .superSearch: return "البحث الخارق المحلي"
         case .translation: return "الترجمة داخل المحادثة"
         case .unlimitedAccounts: return "حسابات بلا حد"
+        case .keywordFilters: return "فلاتر الكلمات"
+        case .streamerMode: return "وضع البث"
+        case .decoyPIN: return "رمز وهمي للخزنة"
+        case .chatCategories: return "تصنيفات المحادثات"
+        case .bookmarks: return "العلامات المرجعية"
+        case .forwardNoSource: return "توجيه بلا مصدر"
+        case .exportRedaction: return "إخفاء البيانات عند المشاركة"
+        case .callConfirmation: return "تأكيد قبل الاتصال"
+        case .unlimitedPins: return "تثبيت بلا حد"
+        case .unlimitedFolders: return "مجلدات بلا حد"
+        case .pinsFoldersSync: return "مزامنة التثبيت والمجلدات"
+        case .unreadReminder: return "تذكير بالرسائل غير المقروءة"
+        case .channelHistoryButton: return "زر سجل القناة"
+        case .autoAcceptRequests: return "قبول طلبات الانضمام تلقائياً"
+        case .shareSettingsLink: return "رابط مشاركة الإعدادات"
+        case .saveStoriesHD: return "حفظ القصص بجودة عالية"
+        case .translateEntireChats: return "ترجمة محادثة كاملة"
+        case .accentColor: return "لون مميز بالواجهة"
+        case .hiddenChatsLongPress: return "المخفية بضغط عنوان المحادثات"
+        case .voiceToText: return "تحويل الصوت إلى نص"
+        case .translateVoiceMessages: return "ترجمة الرسائل الصوتية"
+        case .carPlay: return "دعم CarPlay"
+        case .foreignNumbers: return "حظر الأرقام الأجنبية"
+        case .disableAutoDownload: return "تعطيل التنزيل التلقائي"
+        case .askBeforeSending: return "سؤال قبل الإرسال"
+        case .textStyle: return "أسلوب النص"
+        case .autoTextSuffix: return "لاحقة نص تلقائية"
+        case .autoTranslate: return "ترجمة تلقائية"
+        case .translateButton: return "زر ترجمة بالرسالة"
+        case .askTranslateOnSend: return "سؤال ترجمة قبل الإرسال"
+        case .newAlphabet: return "أبجدية جديدة"
+        case .autoSticker: return "ملصق تلقائي"
+        case .heartEffect: return "تأثير القلب"
+        case .viewOnceByDefault: return "مرة واحدة افتراضياً"
+        case .quickMenuChatList: return "قائمة سريعة بقائمة المحادثات"
+        case .callRecording: return "تسجيل المكالمات"
+        case .voiceChanger: return "مغيّر الصوت"
+        case .saveToFiles: return "حفظ بالملفات"
+        case .storiesPanel: return "لوحة القصص"
+        case .mutualContactBadge: return "شارة جهة الاتصال المتبادلة"
+        case .jumpToFirstMessage: return "قفز لأول رسالة"
+        case .ghostModeButton: return "زر وضع الشبح"
+        case .cameraPicker: return "منتقي الكاميرا"
+        case .roundVideoBackCamera: return "فيديو دائري بالكاميرا الخلفية"
+        case .roundVideoFromGallery: return "فيديو دائري من المعرض"
+        case .allAccounts: return "كل الحسابات بمكان واحد"
+        case .searchSettings: return "بحث داخل الإعدادات"
         }
     }
 
@@ -56,12 +116,59 @@ public enum RafGramFeature: String, CaseIterable {
         case .superSearch: return "بحث بمحادثاتك وأرشيفك على الجهاز"
         case .translation: return "ترجمة الرسائل دون مغادرة المحادثة"
         case .unlimitedAccounts: return "تجاوز حد الحسابات المعتاد"
+        case .keywordFilters: return "إخفاء أو كتم رسائل بكلمات تختارها"
+        case .streamerMode: return "إخفاء الرقم والاسم عند مشاركة الشاشة"
+        case .decoyPIN: return "رمز ثانٍ يفتح خزنة فارغة"
+        case .chatCategories: return "تجميع محادثاتك بتصنيفاتك الخاصة"
+        case .bookmarks: return "حفظ رسائل مهمة والرجوع لها بسرعة"
+        case .forwardNoSource: return "نزع سطر المصدر عند التوجيه"
+        case .exportRedaction: return "تغطية الأرقام والروابط بصور الرسائل"
+        case .callConfirmation: return "سؤال قبل بدء أي مكالمة"
+        case .unlimitedPins: return "تثبيت محلي فوق حد تيليغرام، على جهازك"
+        case .unlimitedFolders: return "مجلدات محلية فوق مجلدات تيليغرام"
+        case .pinsFoldersSync: return "نقلها بين نسخ RafGram عبر المرافق أو ملف"
+        case .unreadReminder: return "تنبيه بعد وقت تختاره وبصوت تختاره"
+        case .channelHistoryButton: return "إجراءات حديثة بقائمة القناة للمشرف"
+        case .autoAcceptRequests: return "للمجموعات والقنوات اللي تديرها، بحد معدل"
+        case .shareSettingsLink: return "رابط ينقل مفاتيحك بدون أي سر"
+        case .saveStoriesHD: return "حفظ قصص الآخرين ومشاهدة فيديو عالي الجودة"
+        case .translateEntireChats: return "ترجمة المحادثة كلها دفعة واحدة"
+        case .accentColor: return "أخضر نخلي وطيني بدل الأزرق"
+        case .hiddenChatsLongPress: return "ضغط مطول على عنوان المحادثات ثم رمزك"
+        case .voiceToText: return "زر تفريغ قرب الميكروفون ولغة تعرف تختارها"
+        case .translateVoiceMessages: return "ترجمة تفريغ الصوتيات تلقائياً"
+        case .carPlay: return "قراءة ورد صوتي بالسيارة عبر Siri"
+        case .foreignNumbers: return "كتم أو حظر أرقام خارج بلدك"
+        case .disableAutoDownload: return "إيقاف تنزيل الوسائط على كل الشبكات"
+        case .askBeforeSending: return "تأكيد قبل صوتية أو ملصق أو هدية"
+        case .textStyle: return "عريض أو مائل أو غيره لنصوصك"
+        case .autoTextSuffix: return "نص ثابت يضاف آخر رسائلك"
+        case .autoTranslate: return "ترجمة واردة تلقائية بلغة تختارها"
+        case .translateButton: return "خيار ترجمة بقائمة الرسالة"
+        case .askTranslateOnSend: return "اختيار ترجمة أو أصل قبل الإرسال"
+        case .newAlphabet: return "تحويل حروف رسائلك لأبجدية بديلة"
+        case .autoSticker: return "إلحاق آخر ملصق بعد كل رسالة نصية"
+        case .heartEffect: return "تأثير قلب متحرك على رسائلك"
+        case .viewOnceByDefault: return "وسائطك تطلع مرة واحدة تلقائياً"
+        case .quickMenuChatList: return "ملف وصورة ومكالمات وبحث دون فتح المحادثة"
+        case .callRecording: return "بموافقة الطرفين فقط، محلياً"
+        case .voiceChanger: return "تغيير نبرة صوتياتك قبل الإرسال"
+        case .saveToFiles: return "حفظ صوتية أو موسيقى أو ملف بملفاتك"
+        case .storiesPanel: return "قصص أعلى قائمة المحادثات"
+        case .mutualContactBadge: return "علامة متبادل بقائمة جهات الاتصال"
+        case .jumpToFirstMessage: return "خيار أول رسالة بقائمة الملف"
+        case .ghostModeButton: return "مفتاح شبح سريع أعلى قائمة المحادثات"
+        case .cameraPicker: return "ضغط مطول يبدل كاميرا الفيديو الدائري"
+        case .roundVideoBackCamera: return "الفيديو الدائري يبدأ بالخلفية"
+        case .roundVideoFromGallery: return "إرسال فيديو معرض كدائري حتى دقيقة"
+        case .allAccounts: return "إدارة حساباتك كلها من شاشة واحدة"
+        case .searchSettings: return "ابحث بأي ميزة داخل إعدادات RafGram"
         }
     }
 
     /// On by default only for the connection watchdog (safe, no Terms risk).
     public var defaultOn: Bool { self == .proxyWatchdog }
-    public var isRisky: Bool { ![.proxyWatchdog, .hideStories, .templates, .reminders, .downloadManager, .superSearch, .translation].contains(self) }
+    public var isRisky: Bool { ![.proxyWatchdog, .hideStories, .templates, .reminders, .downloadManager, .superSearch, .translation, .keywordFilters, .streamerMode, .chatCategories, .bookmarks, .exportRedaction, .callConfirmation, .unlimitedPins, .unlimitedFolders, .pinsFoldersSync, .unreadReminder, .channelHistoryButton, .shareSettingsLink, .translateEntireChats, .accentColor, .voiceToText, .translateVoiceMessages, .disableAutoDownload, .askBeforeSending, .textStyle, .autoTextSuffix, .autoTranslate, .translateButton, .askTranslateOnSend, .newAlphabet, .autoSticker, .heartEffect, .viewOnceByDefault, .quickMenuChatList, .saveToFiles, .storiesPanel, .mutualContactBadge, .jumpToFirstMessage, .cameraPicker, .roundVideoBackCamera, .roundVideoFromGallery, .allAccounts, .searchSettings, .foreignNumbers].contains(self) }
 }
 
 public final class RafGramStore {
@@ -136,10 +243,15 @@ public final class RafGramStore {
         public var editedFromText: String?
         public init(peerId: Int64, messageId: Int32, kind: String, text: String,
                     mediaFileName: String? = nil, editedFromText: String? = nil) {
-            self.id = "\(peerId):\(messageId):\(kind)"
+            let now = Date()
+            // Edited versions must accumulate: a static id would overwrite
+            // every earlier version of the same message in the vault.
+            self.id = kind == "edited"
+                ? "\(peerId):\(messageId):edited:\(Int64(now.timeIntervalSince1970 * 1000)):\(UUID().uuidString.prefix(8))"
+                : "\(peerId):\(messageId):\(kind)"
             self.peerId = peerId; self.messageId = messageId; self.kind = kind
             self.text = text; self.mediaFileName = mediaFileName
-            self.capturedAt = Date(); self.editedFromText = editedFromText
+            self.capturedAt = now; self.editedFromText = editedFromText
         }
     }
 
@@ -148,37 +260,45 @@ public final class RafGramStore {
         let dir = base.appendingPathComponent("RafGramVault/\(accountKey)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
                                                  attributes: [.protectionKey: FileProtectionType.complete])
+        // Vault key is ThisDeviceOnly; backing blobs up would strand them.
+        var values = URLResourceValues(); values.isExcludedFromBackup = true
+        var mutableDir = dir; try? mutableDir.setResourceValues(values)
         return dir
     }
 
-    private func vaultKey(accountKey: String) -> SymmetricKey {
+    private func vaultKey(accountKey: String) -> SymmetricKey? {
         let tag = "me.devrafi.rafgram.vault.\(accountKey)"
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrAccount as String: tag,
                                     kSecReturnData as String: true]
         var item: CFTypeRef?
-        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-           let data = item as? Data, data.count == 32 {
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess, let data = item as? Data, data.count == 32 {
             return SymmetricKey(data: data)
         }
+        // Only a genuinely missing item may create a key. Any other error
+        // (e.g. device locked in background) must defer archiving: sealing
+        // with an unsaved throwaway key would corrupt the vault forever.
+        guard status == errSecItemNotFound else { return nil }
         let key = SymmetricKey(size: .bits256)
         let raw = key.withUnsafeBytes { Data($0) }
         let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                   kSecAttrAccount as String: tag,
                                   kSecValueData as String: raw,
                                   kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
-        SecItemAdd(add as CFDictionary, nil)
+        guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { return nil }
         return key
     }
 
     private func seal(_ data: Data, accountKey: String) -> Data? {
-        guard let box = try? AES.GCM.seal(data, using: vaultKey(accountKey: accountKey)) else { return nil }
+        guard let key = vaultKey(accountKey: accountKey), let box = try? AES.GCM.seal(data, using: key) else { return nil }
         return box.combined
     }
 
     private func open(_ data: Data, accountKey: String) -> Data? {
         guard let box = try? AES.GCM.SealedBox(combined: data) else { return nil }
-        return try? AES.GCM.open(box, using: vaultKey(accountKey: accountKey))
+        guard let key = vaultKey(accountKey: accountKey) else { return nil }
+        return try? AES.GCM.open(box, using: key)
     }
 
     public func archive(_ entry: ArchiveEntry) {

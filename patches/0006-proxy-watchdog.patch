@@ -9,7 +9,7 @@ diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/
  
  public enum ConnectionStatus: Equatable {
      case waitingForNetwork
-@@ -1015,6 +1016,89 @@
+@@ -1015,6 +1016,100 @@
      public func dropConnectionStatus() {
          _connectionStatus.set(.single(.waitingForNetwork))
      }
@@ -39,9 +39,12 @@ diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/
 +        RafGramProxyPool.shared.activate = { entry in
 +            let _ = updateProxySettingsInteractively(accountManager: accountManager) { current in
 +                var updated = current
-+                if let entry = entry, let secret = MTProxySecret.parse(entry.secretHex) {
++                if let entry = entry, entry.kind == .socks5 || MTProxySecret.parse(entry.secretHex) != nil {
++                    let connection: ProxyServerConnection = entry.kind == .socks5
++                        ? .socks5(username: entry.username, password: entry.password)
++                        : .mtp(secret: MTProxySecret.parse(entry.secretHex)!.serialize())
 +                    let server = ProxyServerSettings(host: entry.server, port: Int32(entry.port),
-+                                                     connection: .mtp(secret: secret.serialize()))
++                                                     connection: connection)
 +                    if !updated.servers.contains(server) {
 +                        updated.servers.append(server)
 +                    }
@@ -55,22 +58,29 @@ diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/
 +            }.startStandalone()
 +        }
 +        RafGramProxyPool.shared.healthCheck = { [weak network] entry, completion in
-+            guard let network = network, let secret = MTProxySecret.parse(entry.secretHex) else {
++            guard let network = network,
++                  entry.kind == .socks5 || MTProxySecret.parse(entry.secretHex) != nil else {
 +                completion(nil)
 +                return
 +            }
++            let connection: ProxyServerConnection = entry.kind == .socks5
++                ? .socks5(username: entry.username, password: entry.password)
++                : .mtp(secret: MTProxySecret.parse(entry.secretHex)!.serialize())
 +            let server = ProxyServerSettings(host: entry.server, port: Int32(entry.port),
-+                                             connection: .mtp(secret: secret.serialize()))
++                                             connection: connection)
 +            let statuses = ProxyServersStatuses(network: network, servers: .single([server]))
 +            var finished = false
-+            let _ = (statuses.statuses() |> deliverOnMainQueue).startStandalone(next: { map in
++            var disposable: Disposable?
++            disposable = (statuses.statuses() |> deliverOnMainQueue).startStandalone(next: { map in
 +                guard !finished, let status = map[server] else { return }
 +                switch status {
 +                case let .available(rtt):
 +                    finished = true
++                    disposable?.dispose()
 +                    completion(rtt * 1000.0)
 +                case .notAvailable:
 +                    finished = true
++                    disposable?.dispose()
 +                    completion(nil)
 +                case .checking:
 +                    break
@@ -79,6 +89,7 @@ diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/
 +            Queue.mainQueue().after(8.0) {
 +                if !finished {
 +                    finished = true
++                    disposable?.dispose()
 +                    completion(nil)
 +                }
 +            }
@@ -114,7 +125,7 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Set
 diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
 --- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
 +++ b/submodules/TelegramUI/Sources/SharedAccountContext.swift
-@@ -944,8 +950,13 @@
+@@ -945,9 +945,14 @@
                      self.activeAccountsValue!.primary = primary
                      // RafGram: the shared store follows the primary account
                      // from activation, not from first opening Settings, so
@@ -128,3 +139,4 @@ diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodul
 +                        rafGramWireTools(account: primary.account)
                      }
                  }
+                 if self.activeAccountsValue!.currentAuth?.id != authRecord?.0 {

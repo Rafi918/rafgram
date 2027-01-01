@@ -535,12 +535,20 @@ diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessage
  
  func _internal_markMessageContentAsConsumedInteractively(postbox: Postbox, messageId: MessageId) -> Signal<Void, NoError> {
      return postbox.transaction { transaction -> Void in
+@@ -168,6 +169,6 @@
+ /// The server's read of a message's contents. A cloud read clears its unseen reactions and votes too (the owner); a
+ /// secret chat's read only consumes.
+-func markMessageContentAsConsumedRemotely(transaction: Transaction, messageId: MessageId, consumeDate: Int32?) {
++func markMessageContentAsConsumedRemotely(transaction: Transaction, messageId: MessageId, consumeDate: Int32?, accountPeerId: PeerId? = nil) {
+     if let message = transaction.getMessage(messageId) {
+         let clearsReactionsAndVotes = messageId.peerId.namespace != Namespaces.Peer.SecretChat
+         var updateMessage = false
 @@ -212,7 +213,7 @@
                                   
                      if message.id.peerId.namespace == Namespaces.Peer.SecretChat {
                      } else {
 -                        if attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout) {
-+                        if (attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout)) && !RafGramStore.shared.isOn(.saveViewOnce, accountPeerId: accountPeerId.toInt64()) {
++                        if (attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout)) && !RafGramStore.shared.isOn(.saveViewOnce, accountPeerId: accountPeerId?.toInt64() ?? 0) {
                              for i in 0 ..< updatedMedia.count {
                                  if let _ = updatedMedia[i] as? TelegramMediaImage {
                                      updatedMedia[i] = TelegramMediaExpiredContent(data: .image)
@@ -549,7 +557,7 @@ diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessage
                      } else {
                          for i in 0 ..< updatedMedia.count {
 -                            if attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout) {
-+                            if (attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout)) && !RafGramStore.shared.isOn(.saveViewOnce, accountPeerId: accountPeerId.toInt64()) {
++                            if (attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout)) && !RafGramStore.shared.isOn(.saveViewOnce, accountPeerId: accountPeerId?.toInt64() ?? 0) {
                                  if let _ = updatedMedia[i] as? TelegramMediaImage {
                                      updatedMedia[i] = TelegramMediaExpiredContent(data: .image)
                                  } else if let file = updatedMedia[i] as? TelegramMediaFile {
@@ -635,3 +643,24 @@ diff --git a/submodules/TelegramCore/Sources/Account/Account.swift b/submodules/
 +        self.managedOperationsDisposable.add(managedAutoremoveMessageOperations(network: self.network, postbox: self.postbox, accountPeerId: peerId, isRemove: true).start())
 +        self.managedOperationsDisposable.add(managedAutoremoveMessageOperations(network: self.network, postbox: self.postbox, accountPeerId: peerId, isRemove: false).start())
          self.managedOperationsDisposable.add(managedAutoexpireStoryOperations(network: self.network, postbox: self.postbox).start())
+diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift
+--- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift
++++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift
+@@ -131,7 +131,7 @@
+             for id in messageIds {
+                 let messageId = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id)
+                 if transaction.messageExists(id: messageId) {
+-                    markMessageContentAsConsumedRemotely(transaction: transaction, messageId: messageId, consumeDate: date)
++                    markMessageContentAsConsumedRemotely(transaction: transaction, messageId: messageId, consumeDate: date, accountPeerId: accountPeerId)
+                 } else {
+                     // A channel's read of a message that is not stored: no unseen mention, reaction or vote any more
+                     // (a read of contents clears all three), in the chat's key and its topic's.
+@@ -143,7 +143,7 @@
+             // counters that could count it are forgotten.
+             let attributed = transaction.messageIdsForGlobalIds(messageIds)
+             for messageId in attributed {
+-                markMessageContentAsConsumedRemotely(transaction: transaction, messageId: messageId, consumeDate: date)
++                markMessageContentAsConsumedRemotely(transaction: transaction, messageId: messageId, consumeDate: date, accountPeerId: accountPeerId)
+             }
+             if attributed.count < Set(messageIds).count {
+                 forgetMessageCountersOfUnattributedIds(transaction: transaction)

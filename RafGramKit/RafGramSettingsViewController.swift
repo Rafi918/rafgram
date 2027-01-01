@@ -3,14 +3,26 @@
 
 import UIKit
 
-public final class RafGramSettingsViewController: UITableViewController {
+public final class RafGramSettingsViewController: UITableViewController, UISearchResultsUpdating {
+    private var searchQuery = ""
+    private var filteredFeatures: [RafGramFeature] {
+        let all = sections.flatMap(\.features)
+        guard !searchQuery.isEmpty else { return all }
+        return all.filter { $0.titleAr.contains(searchQuery) || $0.detailAr.contains(searchQuery) }
+    }
+    private var isSearching: Bool { !searchQuery.isEmpty }
+    public func updateSearchResults(for searchController: UISearchController) {
+        searchQuery = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces)
+        tableView.reloadData()
+    }
     private let sections: [(title: String, features: [RafGramFeature])] = [
         ("الاتصال", [.proxyWatchdog]),
         ("الشبح", [.ghostRead, .ghostTyping, .ghostOnline, .ghostStories]),
         ("المحذوف والمعدّل", [.keepDeleted, .keepEdited]),
         ("الحفظ", [.saveViewOnce, .saveRestricted, .hideSponsored, .hideStories]),
-        ("الخصوصية والتنظيم", [.hiddenChats, .chatLock, .unlimitedAccounts]),
-        ("أدوات", [.templates, .reminders, .downloadManager, .superSearch, .translation]),
+        ("الخصوصية والتنظيم", [.hiddenChats, .hiddenChatsLongPress, .chatLock, .unlimitedAccounts, .allAccounts, .foreignNumbers, .disableAutoDownload]),
+        ("أدوات", [.templates, .reminders, .unreadReminder, .downloadManager, .superSearch, .translation, .translateEntireChats, .autoTranslate, .translateButton, .askTranslateOnSend, .voiceToText, .translateVoiceMessages, .shareSettingsLink, .searchSettings]),
+        ("المحتوى والتحكم", [.keywordFilters, .streamerMode, .decoyPIN, .chatCategories, .bookmarks, .forwardNoSource, .exportRedaction, .callConfirmation, .unlimitedPins, .unlimitedFolders, .pinsFoldersSync, .channelHistoryButton, .autoAcceptRequests, .saveStoriesHD, .accentColor, .carPlay, .askBeforeSending, .textStyle, .autoTextSuffix, .newAlphabet, .autoSticker, .heartEffect, .viewOnceByDefault, .quickMenuChatList, .callRecording, .voiceChanger, .saveToFiles, .storiesPanel, .mutualContactBadge, .jumpToFirstMessage, .ghostModeButton, .cameraPicker, .roundVideoBackCamera, .roundVideoFromGallery]),
         ("الخط", []),
         ("البروكسيات", []),
         ("الخلفية", []),
@@ -24,15 +36,31 @@ public final class RafGramSettingsViewController: UITableViewController {
 
     public override func viewDidLoad() {
         super.viewDidLoad()
+        // Arabic-first even on an English-locale iPhone; system grouped
+        // colours follow light/dark, accent is RafGram palm green.
+        view.semanticContentAttribute = .forceRightToLeft
+        tableView.semanticContentAttribute = .forceRightToLeft
+        navigationController?.navigationBar.semanticContentAttribute = .forceRightToLeft
+        view.tintColor = UIColor(red: 0.07, green: 0.42, blue: 0.30, alpha: 1)
+        tableView.backgroundColor = .systemGroupedBackground
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "feature")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "action")
         navigationItem.largeTitleDisplayMode = .never
+        if RafGramStore.shared.isOn(.searchSettings) {
+            let search = UISearchController(searchResultsController: nil)
+            search.searchResultsUpdater = self
+            search.obscuresBackgroundDuringPresentation = false
+            search.searchBar.placeholder = "ابحث بالإعدادات"
+            navigationItem.searchController = search
+            definesPresentationContext = true
+        }
     }
 
-    public override func numberOfSections(in tableView: UITableView) -> Int { sections.count + 1 }
+    public override func numberOfSections(in tableView: UITableView) -> Int { isSearching ? 1 : sections.count + 1 }
 
     public override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section < sections.count ? sections[section].title : "الخزنة"
+        if isSearching { return "نتائج البحث" }
+        return section < sections.count ? sections[section].title : "الخزنة"
     }
 
     public override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
@@ -44,11 +72,33 @@ public final class RafGramSettingsViewController: UITableViewController {
     }
 
     public override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        if isSearching { return max(filteredFeatures.count, 1) }
         guard section < sections.count else { return 3 }
         return sections[section].features.isEmpty ? 1 : sections[section].features.count
     }
 
     public override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if isSearching {
+            let cell = tableView.dequeueReusableCell(withIdentifier: "feature", for: indexPath)
+            var content = cell.defaultContentConfiguration()
+            if filteredFeatures.isEmpty {
+                content.text = "لا نتائج"
+                content.secondaryText = "جرّب كلمة ثانية"
+                cell.accessoryView = nil
+            } else {
+                let feature = filteredFeatures[indexPath.row]
+                content.text = feature.titleAr
+                content.secondaryText = feature.detailAr
+                let toggle = UISwitch()
+                toggle.isOn = RafGramStore.shared.isOn(feature)
+                toggle.accessibilityIdentifier = feature.rawValue
+                toggle.addTarget(self, action: #selector(toggled(_:)), for: .valueChanged)
+                cell.accessoryView = toggle
+            }
+            cell.contentConfiguration = content
+            cell.selectionStyle = .none
+            return cell
+        }
         if indexPath.section < sections.count && sections[indexPath.section].features.isEmpty {
             let cell = tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath)
             var content = cell.defaultContentConfiguration()
@@ -77,7 +127,7 @@ public final class RafGramSettingsViewController: UITableViewController {
             cell.contentConfiguration = content
             let toggle = UISwitch()
             toggle.isOn = RafGramStore.shared.isOn(feature)
-            toggle.tag = indexPath.section * 100 + indexPath.row
+            toggle.accessibilityIdentifier = feature.rawValue
             toggle.addTarget(self, action: #selector(toggled(_:)), for: .valueChanged)
             cell.accessoryView = toggle
             cell.selectionStyle = .none
@@ -103,7 +153,7 @@ public final class RafGramSettingsViewController: UITableViewController {
     }
 
     @objc private func toggled(_ sender: UISwitch) {
-        let feature = sections[sender.tag / 100].features[sender.tag % 100]
+        guard let feature = RafGramFeature(rawValue: sender.accessibilityIdentifier ?? "") else { return }
         if sender.isOn && feature.isRisky {
             let alert = UIAlertController(
                 title: feature.titleAr,
