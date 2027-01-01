@@ -1,0 +1,26 @@
+# DRAFT — context reconstructed from raw text read 2027-01-02.
+# NOT verified applicable. Real removal runs via
+# overlay-nova/tools/strip_deps.py; replace this draft with a real
+# patch only after git apply --check passes on a cloned tree in CI.
+diff --git a/submodules/SettingsUI/BUILD b/submodules/SettingsUI/BUILD
+--- a/submodules/SettingsUI/BUILD
++++ b/submodules/SettingsUI/BUILD
+@@
+     deps = [
+-        "//submodules/Novagram/PremiumUnlock:NovagramPremiumUnlock",
+         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
+@@
+         "//submodules/Novagram/Localization:NovagramLocalization",
+-        "//submodules/Novagram/Analytics:NovagramAnalytics",
+         "//submodules/PasscodeCore",
+diff --git a/submodules/Novagram/Messenger/BUILD b/submodules/Novagram/Messenger/BUILD
+--- a/submodules/Novagram/Messenger/BUILD
++++ b/submodules/Novagram/Messenger/BUILD
+@@
+         "//submodules/Novagram/Folders:NovagramFolders",
+-        "//submodules/Novagram/AutoProxy:NovagramAutoProxy",
+         "//submodules/Novagram/Brand:NovagramBrand",
+@@
+         "//submodules/Novagram/SecretVault:NovagramSecretVault",
+-        "//submodules/Novagram/PremiumUnlock:NovagramPremiumUnlock",
+         "//submodules/Novagram/Calls:NovagramCalls",

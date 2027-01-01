@@ -1,0 +1,88 @@
+name: Build RafGram Novagram Experiment (manual, no IPA publish)
+
+# Separate experiment lane. Manual dispatch only; never runs on main,
+# never publishes a Release or IPA. It clones Novagramorg/iOS at the
+# pinned commit, applies overlay-nova + patches-nova, then stops at
+# the hidden-source gate with a clear message while Novagram sources
+# and Prebuilt binaries are absent from the public repo.
+# NOTE: this file lives under experiment-nova/ and only becomes active
+# if moved to the repository root .github/workflows/ on the
+# experiment/novagram-base branch (Rafi's decision).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rafgram-nova-experiment
+  cancel-in-progress: false
+
+env:
+  NOVAGRAM_REPO: https://github.com/Novagramorg/iOS.git
+  NOVAGRAM_COMMIT: 4e5205b332dbb03aa5ff19f611cbc092f16a2281
+  RAFGRAM_BUNDLE_ID: me.devrafi.rafgram
+
+jobs:
+  experiment:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - name: Checkout RafGram experiment branch
+        uses: actions/checkout@v4
+        with:
+          path: overlay
+
+      - name: Clone pinned Novagram tree (text only, nothing executed)
+        run: |
+          git clone --filter=blob:none --no-checkout "$NOVAGRAM_REPO" nova
+          cd nova
+          git checkout "$NOVAGRAM_COMMIT"
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+          echo "novagram HEAD: $HEAD_COMMIT"
+          if [ "$HEAD_COMMIT" != "$NOVAGRAM_COMMIT" ]; then
+            echo "::error::Novagram pin moved: expected $NOVAGRAM_COMMIT, got $HEAD_COMMIT."
+            exit 1
+          fi
+          grep '"app"' versions.json
+
+      - name: Apply overlay-nova (identity + banned-dep strip)
+        run: |
+          python3 overlay/experiment-nova/overlay-nova/tools/strip_deps.py nova
+          cp overlay/experiment-nova/overlay-nova/identity.json nova/rafgram-identity.json
+          cp overlay/experiment-nova/overlay-nova/settings-sections.json nova/rafgram-settings-sections.json
+          git -C nova status --porcelain | head -80
+
+      - name: Apply patches-nova (only verified .patch files)
+        run: |
+          shopt -s nullglob
+          patches=(overlay/experiment-nova/patches-nova/*.patch)
+          if [ "${#patches[@]}" -eq 0 ]; then
+            echo "No verified .patch files yet; draft patches are documentation only."
+          else
+            for p in "${patches[@]}"; do
+              echo "Checking $p"
+              git -C nova apply --check "../$p"
+              git -C nova apply "../$p"
+            done
+          fi
+
+      - name: Hidden-source gate (expected to stop the lane today)
+        run: |
+          missing=0
+          for m in Messenger Analytics PremiumUnlock Sponsored Services; do
+            if [ ! -d "nova/submodules/Novagram/$m/Sources" ] && [ ! -d "nova/submodules/Novagram/$m/Prebuilt" ]; then
+              echo "::warning::Novagram module $m has neither Sources/ nor Prebuilt/ in the public repo."
+              missing=1
+            fi
+          done
+          if [ ! -d nova/submodules/SettingsUI/Sources ] && [ ! -d nova/submodules/SettingsUI/Prebuilt ]; then
+            echo "::warning::SettingsUI sources are hidden (novagram_prebuilt_library, no Prebuilt files)."
+            missing=1
+          fi
+          if [ "$missing" -eq 1 ]; then
+            echo "::error::Gate: Novagram public source is incomplete (BUILD files only). No IPA will be built from it. See experiment-nova/README_AR.md and GATES_AR.md."
+            exit 1
+          fi
+          echo "Sources present: proceed to RafGramKit merge + build in a follow-up change."
