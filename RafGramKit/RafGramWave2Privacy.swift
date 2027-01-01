@@ -10,8 +10,9 @@
 // - The chat lock gates normal navigation (navigateToChatController). Direct
 //   makeChatController callers and previews are not gated.
 // - Authentication is the device passcode / biometrics (LocalAuthentication).
-//   If the device has no passcode, the gate cannot run and locked/hidden
-//   chats open without it — there is no RafGram PIN in this wave.
+//   If the device has no passcode, a RafGram fallback PIN (salted hash in
+//   Keychain) gates instead; with neither, chats fail open by design so a
+//   removed passcode cannot trap them forever.
 // - Nothing here touches Premium: translation uses Telegram's existing
 //   per-message translate path / the iOS system sheet, just always offered.
 
@@ -33,12 +34,8 @@ public enum RafGramWave2 {
     /// the primary account); this mirrors RafGramStore's storage format
     /// ("rafgram.<accountPeerId>.<feature>") exactly.
     public static func isEnabled(_ feature: RafGramFeature, accountPeerId: Int64) -> Bool {
-        let defaults = UserDefaults(suiteName: "group.me.devrafi.rafgram") ?? .standard
-        let key = "rafgram.\(accountPeerId).\(feature.rawValue)"
-        if defaults.object(forKey: key) == nil {
-            return feature.defaultOn
-        }
-        return defaults.bool(forKey: key)
+        // Delegate to the store: cached, locked, one defaults container.
+        RafGramStore.shared.isOn(feature, accountPeerId: accountPeerId)
     }
 
     /// Keeps RafGramStore.accountKey in step with the account on screen, for
@@ -70,26 +67,31 @@ public enum RafGramWave2 {
         let dir = base.appendingPathComponent("RafGramPrivacy", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
                                                  attributes: [.protectionKey: FileProtectionType.complete])
+        var values = URLResourceValues(); values.isExcludedFromBackup = true
+        var mutableDir = dir; try? mutableDir.setResourceValues(values)
         return dir.appendingPathComponent("\(accountPeerId).bin")
     }
 
-    private static func setsKey(accountPeerId: Int64) -> SymmetricKey {
+    private static func setsKey(accountPeerId: Int64) -> SymmetricKey? {
         let tag = "me.devrafi.rafgram.privacy.\(accountPeerId)"
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrAccount as String: tag,
                                     kSecReturnData as String: true]
         var item: CFTypeRef?
-        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-           let data = item as? Data, data.count == 32 {
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess, let data = item as? Data, data.count == 32 {
             return SymmetricKey(data: data)
         }
+        // Twin of the vault-key bug: only a missing item may create a key;
+        // a locked-device error must defer, never seal with a throwaway.
+        guard status == errSecItemNotFound else { return nil }
         let key = SymmetricKey(size: .bits256)
         let raw = key.withUnsafeBytes { Data($0) }
         let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                   kSecAttrAccount as String: tag,
                                   kSecValueData as String: raw,
                                   kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
-        SecItemAdd(add as CFDictionary, nil)
+        guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { return nil }
         return key
     }
 
@@ -99,9 +101,10 @@ public enum RafGramWave2 {
             return cached
         }
         var sets = PrivacySets()
-        if let sealed = try? Data(contentsOf: setsFile(accountPeerId: accountPeerId)),
+        if let key = setsKey(accountPeerId: accountPeerId),
+           let sealed = try? Data(contentsOf: setsFile(accountPeerId: accountPeerId)),
            let box = try? AES.GCM.SealedBox(combined: sealed),
-           let json = try? AES.GCM.open(box, using: setsKey(accountPeerId: accountPeerId)),
+           let json = try? AES.GCM.open(box, using: key),
            let decoded = try? JSONDecoder().decode(PrivacySets.self, from: json) {
             sets = decoded
         }
@@ -113,8 +116,9 @@ public enum RafGramWave2 {
         lock.lock()
         cache[accountPeerId] = sets
         lock.unlock()
-        if let json = try? JSONEncoder().encode(sets),
-           let box = try? AES.GCM.seal(json, using: setsKey(accountPeerId: accountPeerId)),
+        if let key = setsKey(accountPeerId: accountPeerId),
+           let json = try? JSONEncoder().encode(sets),
+           let box = try? AES.GCM.seal(json, using: key),
            let combined = box.combined {
             try? combined.write(to: setsFile(accountPeerId: accountPeerId),
                                 options: [.atomic, .completeFileProtection])
@@ -122,8 +126,8 @@ public enum RafGramWave2 {
         // Reuses the flags notification: the chat list observes it to rebuild
         // its entries, so hiding/unhiding applies without waiting for a new
         // message to refresh the list.
-        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
-        NotificationCenter.default.post(name: .rafGramPrivacyChanged, object: nil)
+        RafGramNotify.post(.rafGramFlagsChanged)
+        RafGramNotify.post(.rafGramPrivacyChanged)
     }
 
     public static func isHidden(peerId: Int64, accountPeerId: Int64) -> Bool {
@@ -169,7 +173,7 @@ public enum RafGramWave2 {
         unlockedUntil[sessionKey(peerId: peerId, accountPeerId: accountPeerId)] = until
         revealedUntil[sessionKey(peerId: peerId, accountPeerId: accountPeerId)] = until
         lock.unlock()
-        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+        RafGramNotify.post(.rafGramFlagsChanged)
     }
 
     public static func revealAllHidden(accountPeerId: Int64) {
@@ -177,7 +181,7 @@ public enum RafGramWave2 {
         lock.lock()
         revealAllUntil[accountPeerId] = Date().addingTimeInterval(sessionDuration)
         lock.unlock()
-        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+        RafGramNotify.post(.rafGramFlagsChanged)
     }
 
     public static func lockSession() {
@@ -186,7 +190,7 @@ public enum RafGramWave2 {
         revealedUntil.removeAll()
         revealAllUntil.removeAll()
         lock.unlock()
-        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+        RafGramNotify.post(.rafGramFlagsChanged)
     }
 
     private static func sessionActive(_ table: [String: Date], peerId: Int64, accountPeerId: Int64) -> Bool {
@@ -213,7 +217,7 @@ public enum RafGramWave2 {
     /// Returns false when the device has no passcode/biometrics to check
     /// against, so a removed device passcode cannot trap the chat forever.
     public static func needsAuthentication(peerId: Int64, accountPeerId: Int64) -> Bool {
-        guard canAuthenticate else { return false }
+        guard canAuthenticate || hasFallbackPIN else { return false }
         let sets = privacySets(accountPeerId: accountPeerId)
         lock.lock(); defer { lock.unlock() }
         if isEnabled(.chatLock, accountPeerId: accountPeerId),
@@ -232,6 +236,74 @@ public enum RafGramWave2 {
         return false
     }
 
+
+    // MARK: - Fallback PIN (no device passcode)
+
+    private static let pinTag = "me.devrafi.rafgram.fallbackPIN"
+
+    public static var hasFallbackPIN: Bool {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrAccount as String: pinTag]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// Stores only a salted SHA-256 hash in Keychain, never the PIN itself.
+    @discardableResult
+    public static func setFallbackPIN(_ pin: String) -> Bool {
+        guard pin.count >= 4 else { return false }
+        let salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+        let hash = Data(SHA256.hash(data: salt + Data(pin.utf8)))
+        let value = salt + hash
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrAccount as String: pinTag]
+        SecItemDelete(query as CFDictionary)
+        var add = query
+        add[kSecValueData as String] = value
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    public static func verifyFallbackPIN(_ pin: String) -> Bool {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrAccount as String: pinTag,
+                                    kSecReturnData as String: true]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let value = item as? Data, value.count == 16 + 32 else { return false }
+        let salt = value.prefix(16), expected = value.suffix(32)
+        let hash = Data(SHA256.hash(data: salt + Data(pin.utf8)))
+        // Constant-time compare.
+        var diff: UInt8 = 0
+        for i in 0..<32 { diff |= hash[i] ^ expected[expected.startIndex + i] }
+        return diff == 0
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
+        var top = scene?.windows.first { $0.isKeyWindow }?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top
+    }
+
+    private static func promptFallbackPIN(reason: String, completion: @escaping (Bool) -> Void) {
+        DispatchQueue.main.async {
+            guard let presenter = topViewController() else { completion(false); return }
+            let alert = UIAlertController(title: "رمز RafGram", message: reason, preferredStyle: .alert)
+            alert.addTextField { field in
+                field.isSecureTextEntry = true
+                field.keyboardType = .numberPad
+                field.placeholder = "الرمز"
+                field.accessibilityLabel = "رمز RafGram"
+            }
+            alert.addAction(UIAlertAction(title: "إلغاء", style: .cancel) { _ in completion(false) })
+            alert.addAction(UIAlertAction(title: "فتح", style: .default) { _ in
+                completion(verifyFallbackPIN(alert.textFields?.first?.text ?? ""))
+            })
+            presenter.present(alert, animated: true)
+        }
+    }
+
     // MARK: - Device authentication
 
     public static var canAuthenticate: Bool {
@@ -245,7 +317,9 @@ public enum RafGramWave2 {
         context.localizedFallbackTitle = "استخدام رمز الجهاز"
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            DispatchQueue.main.async { completion(false) }
+            // No device passcode: fall back to the RafGram PIN if one is set.
+            if hasFallbackPIN { promptFallbackPIN(reason: reason, completion: completion) }
+            else { DispatchQueue.main.async { completion(false) } }
             return
         }
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
@@ -329,7 +403,7 @@ public final class RafGramWave2PrivacyViewController: UITableViewController {
 
     public override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         guard authenticated else {
-            return "التحقق ببصمة أو رمز الجهاز مطلوب. إذا ما عندك رمز جهاز، القفل ما يشتغل."
+            return "التحقق ببصمة أو رمز الجهاز أو رمز RafGram مطلوب."
         }
         guard section == 2 else { return nil }
         return "الإخفاء من قائمة المحادثات فقط: البحث والإشعارات وقوائم المشاركة قد تظهر المحادثة، وفتحها يطلب التحقق. الجلسة تنقفل بعد 5 دقائق أو عند خروجك من التطبيق."

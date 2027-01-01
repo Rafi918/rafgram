@@ -7,7 +7,7 @@ diff --git a/submodules/Display/Source/Font.swift b/submodules/Display/Source/Fo
 +import RafGramKit
  
  public struct Font {
-@@ -160,7 +161,31 @@
+@@ -160,9 +161,34 @@
      private static let cache = Cache()
      
      public static func with(size: CGFloat, design: Design = .regular, weight: Weight = .regular, width: Width = .standard, traits: Traits = []) -> UIFont {
@@ -27,19 +27,22 @@ diff --git a/submodules/Display/Source/Font.swift b/submodules/Display/Source/Fo
 +        if rafPrefs.sizeDelta != 0 {
 +            size = max(10.0, min(34.0, size + CGFloat(rafPrefs.sizeDelta)))
 +        }
-+        if !rafPrefs.arabicFont.isEmpty, design == .regular {
-+            let wantsBold = rafPrefs.alwaysBold || weight == .bold || weight == .heavy || weight == .semibold
-+            if wantsBold, let bold = UIFont(name: rafPrefs.arabicFont + "-Bold", size: size) {
-+                return bold
-+            }
-+            if let arabic = UIFont(name: rafPrefs.arabicFont, size: size) {
-+                return arabic
-+            }
-+        }
 +        let key = "\(size)_\(design.key)_\(weight.key)_\(width.key)_\(traits.rawValue)_\(rafPrefs.alwaysBold)_\(rafPrefs.weight)_\(rafPrefs.sizeDelta)_\(rafPrefs.arabicFont)"
          
          if let cachedFont = self.cache.get(key) {
              return cachedFont
+         }
++        // Arabic font resolves through the same cache (CR-15): a named
++        // UIFont lookup per bubble/label was uncached main-thread work.
++        if !rafPrefs.arabicFont.isEmpty, design == .regular {
++            let wantsBold = rafPrefs.alwaysBold || weight == .bold || weight == .heavy || weight == .semibold
++            let resolved = wantsBold ? UIFont(name: rafPrefs.arabicFont + "-Bold", size: size) : nil
++            if let font = resolved ?? UIFont(name: rafPrefs.arabicFont, size: size) {
++                self.cache.set(font, key: key)
++                return font
++            }
++        }
+         if #available(iOS 13.0, *), design != .camera {
 @@ -289,27 +307,25 @@
      public static func regular(_ size: CGFloat) -> UIFont {
 -        return UIFont.systemFont(ofSize: size)

@@ -166,6 +166,18 @@ public enum RafGramFeature: String, CaseIterable {
         }
     }
 
+    /// Only features with a real hook/effect may appear as switches.
+    /// Registry-only engines and roadmap items stay hidden until wired
+    /// and device-proven; a dead switch destroys trust.
+    public var isWiredInSettings: Bool {
+        [.ghostRead, .ghostTyping, .ghostOnline, .ghostStories,
+         .keepDeleted, .keepEdited, .saveViewOnce, .saveRestricted,
+         .proxyWatchdog, .hideSponsored, .hideStories, .hiddenChats,
+         .chatLock, .templates, .reminders, .downloadManager,
+         .superSearch, .translation, .unlimitedAccounts,
+         .callConfirmation].contains(self)
+    }
+
     /// On by default only for the connection watchdog (safe, no Terms risk).
     public var defaultOn: Bool { self == .proxyWatchdog }
     public var isRisky: Bool { ![.proxyWatchdog, .hideStories, .templates, .reminders, .downloadManager, .superSearch, .translation, .keywordFilters, .streamerMode, .chatCategories, .bookmarks, .exportRedaction, .callConfirmation, .unlimitedPins, .unlimitedFolders, .pinsFoldersSync, .unreadReminder, .channelHistoryButton, .shareSettingsLink, .translateEntireChats, .accentColor, .voiceToText, .translateVoiceMessages, .disableAutoDownload, .askBeforeSending, .textStyle, .autoTextSuffix, .autoTranslate, .translateButton, .askTranslateOnSend, .newAlphabet, .autoSticker, .heartEffect, .viewOnceByDefault, .quickMenuChatList, .saveToFiles, .storiesPanel, .mutualContactBadge, .jumpToFirstMessage, .cameraPicker, .roundVideoBackCamera, .roundVideoFromGallery, .allAccounts, .searchSettings, .foreignNumbers].contains(self) }
@@ -188,7 +200,7 @@ public final class RafGramStore {
     public var accountKey: String = "default" {
         didSet {
             if oldValue != accountKey {
-                NotificationCenter.default.post(name: .rafGramAccountChanged, object: nil)
+                RafGramNotify.post(.rafGramAccountChanged)
             }
         }
     }
@@ -203,7 +215,7 @@ public final class RafGramStore {
 
     private init() {
         // App group may be unavailable under free signing; fall back safely.
-        self.defaults = UserDefaults(suiteName: "group.me.devrafi.rafgram") ?? .standard
+        self.defaults = RafGramDefaults.shared
     }
 
     private func key(_ feature: RafGramFeature, accountKey: String) -> String {
@@ -227,7 +239,7 @@ public final class RafGramStore {
 
     public func set(_ feature: RafGramFeature, on: Bool) {
         lock.lock(); defaults.set(on, forKey: key(feature, accountKey: accountKey)); lock.unlock()
-        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+        RafGramNotify.post(.rafGramFlagsChanged)
     }
 
     // MARK: - Encrypted archive vault (deleted / edited / view-once)
@@ -327,14 +339,43 @@ public final class RafGramStore {
         archiveMedia(data, name: name, accountKey: "\(accountPeerId)")
     }
 
+    // Chunked media format "RGS1": magic + repeated (UInt32 BE length +
+    // AES-GCM combined box), AAD binds chunk index. Sealing/opening stream
+    // in 256 KB chunks so a large video never needs 2-3x its size in RAM.
+    private static let mediaMagic = Data("RGS1".utf8)
+    private static let mediaChunkBytes = 256 * 1024
+
     public func archiveMedia(_ data: Data, name: String, accountKey: String) -> String? {
-        guard let sealed = seal(data, accountKey: accountKey) else { return nil }
+        guard let key = vaultKey(accountKey: accountKey) else { return nil }
         let file = name + ".vault"
+        let url = vaultDir(accountKey: accountKey).appendingPathComponent(file)
+        let tmp = url.appendingPathExtension("tmp")
+        guard FileManager.default.createFile(atPath: tmp.path, contents: nil,
+              attributes: [.protectionKey: FileProtectionType.complete]),
+              let handle = try? FileHandle(forWritingTo: tmp) else { return nil }
+        defer { try? handle.close() }
         do {
-            try sealed.write(to: vaultDir(accountKey: accountKey).appendingPathComponent(file),
-                             options: [.atomic, .completeFileProtection])
+            try handle.write(contentsOf: Self.mediaMagic)
+            var offset = 0, index: UInt64 = 0
+            while offset < data.count {
+                let end = min(offset + Self.mediaChunkBytes, data.count)
+                var aad = Self.mediaMagic
+                withUnsafeBytes(of: index.bigEndian) { aad.append(contentsOf: $0) }
+                let box = try AES.GCM.seal(data[offset..<end], using: key,
+                                           authenticating: aad)
+                guard let combined = box.combined else { throw CocoaError(.fileWriteUnknown) }
+                var len = UInt32(combined.count).bigEndian
+                try withUnsafeBytes(of: &len) { try handle.write(contentsOf: Data($0)) }
+                try handle.write(contentsOf: combined)
+                offset = end; index += 1
+            }
+            try handle.close()
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
             return file
-        } catch { return nil }
+        } catch {
+            try? FileManager.default.removeItem(at: tmp)
+            return nil
+        }
     }
 
     public func entries() -> [ArchiveEntry] {
@@ -353,14 +394,54 @@ public final class RafGramStore {
             .sorted { $0.capturedAt > $1.capturedAt }
     }
 
+    /// Cheap vault count: filenames only, no AES-GCM decryption, so
+    /// rendering Settings never decrypts the whole vault (CR-08).
+    public func entryCount() -> Int {
+        let dir = vaultDir(accountKey: accountKey)
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "vault" && !$0.lastPathComponent.contains(".media.") }.count
+    }
+
     public func entry(peerId: Int64, messageId: Int32) -> ArchiveEntry? {
-        entries().first { $0.peerId == peerId && $0.messageId == messageId }
+        // Targeted lookup by filename prefix; decrypt only matches,
+        // never the whole vault on the main thread (CR-08).
+        let dir = vaultDir(accountKey: accountKey)
+        let prefix = "\(peerId)_\(messageId)_"
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "vault" }
+            .compactMap { url -> ArchiveEntry? in
+                guard let sealed = try? Data(contentsOf: url),
+                      let json = open(sealed, accountKey: accountKey) else { return nil }
+                return try? JSONDecoder().decode(ArchiveEntry.self, from: json)
+            }
+            .sorted { $0.capturedAt > $1.capturedAt }
+            .first
     }
 
     public func openMedia(fileName: String) -> Data? {
         let key = accountKey
-        guard let sealed = try? Data(contentsOf: vaultDir(accountKey: key).appendingPathComponent(fileName)) else { return nil }
-        return open(sealed, accountKey: key)
+        let url = vaultDir(accountKey: key).appendingPathComponent(fileName)
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let magic = try? handle.read(upToCount: 4), magic == Self.mediaMagic else {
+            // Legacy single-blob media written before chunking.
+            guard let sealed = try? Data(contentsOf: url) else { return nil }
+            return open(sealed, accountKey: key)
+        }
+        guard let vaultKey = vaultKey(accountKey: key) else { return nil }
+        var result = Data(), index: UInt64 = 0
+        while let lenData = try? handle.read(upToCount: 4), lenData.count == 4 {
+            let len = lenData.withUnsafeBytes { Int(UInt32(bigEndian: $0.load(as: UInt32.self))) }
+            guard len > 0, len <= Self.mediaChunkBytes + 1024,
+                  let combined = try? handle.read(upToCount: len), combined.count == len,
+                  let box = try? AES.GCM.SealedBox(combined: combined) else { return nil }
+            var aad = Self.mediaMagic
+            withUnsafeBytes(of: index.bigEndian) { aad.append(contentsOf: $0) }
+            guard let chunk = try? AES.GCM.open(box, using: vaultKey, authenticating: aad)
+            else { return nil }
+            result.append(chunk); index += 1
+        }
+        return result
     }
 
     /// Wipes the vault files AND the capture registry that accounts for
@@ -370,7 +451,7 @@ public final class RafGramStore {
         let key = accountKey
         try? FileManager.default.removeItem(at: vaultDir(accountKey: key))
         RafGramWave2Media.clearRegistry(accountKey: key)
-        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+        RafGramNotify.post(.rafGramFlagsChanged)
     }
 }
 
@@ -409,7 +490,7 @@ public extension RafGramStore {
             }
             fontPrefsLock.unlock()
             let prefs: RafGramFontPrefs
-            if let data = UserDefaults.standard.data(forKey: "rafgram.fontPrefs"),
+            if let data = RafGramDefaults.shared.data(forKey: "rafgram.fontPrefs"),
                let decoded = try? JSONDecoder().decode(RafGramFontPrefs.self, from: data) {
                 prefs = decoded
             } else {
@@ -425,9 +506,9 @@ public extension RafGramStore {
             cachedFontPrefs = newValue
             fontPrefsLock.unlock()
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: "rafgram.fontPrefs")
+                RafGramDefaults.shared.set(data, forKey: "rafgram.fontPrefs")
             }
-            NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+            RafGramNotify.post(.rafGramFlagsChanged)
         }
     }
 }

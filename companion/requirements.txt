@@ -1,2 +1,4 @@
-telethon>=1.36
-cryptography>=42
+# Pinned exact versions (CR-22). Hashes to be generated with pip-compile
+# --generate-hashes on the deployment host; do not loosen to ranges.
+telethon==1.36.0
+cryptography==42.0.8

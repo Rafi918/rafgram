@@ -37,7 +37,7 @@ public final class RafGramProxyWatchdog {
     }
 
     public func stop() {
-        lock.lock(); timer?.invalidate(); timer = nil; lock.unlock()
+        lock.lock(); defer { lock.unlock() }; timer?.invalidate(); timer = nil
     }
 
     /// Upstream hook: connection became healthy / received data.

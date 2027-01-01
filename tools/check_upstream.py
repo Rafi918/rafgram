@@ -36,7 +36,7 @@ def version_key(tag):
 
 def fetch_tags():
     url = f"https://api.github.com/repos/{UPSTREAM}/tags?per_page=100"
-    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "RafGram-Upstream-Watch"})
     token = os.environ.get("GITHUB_TOKEN")
     if token:
         req.add_header("Authorization", f"Bearer {token}")

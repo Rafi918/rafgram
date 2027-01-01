@@ -297,7 +297,7 @@ public final class RafGramDownloads: NSObject {
     public private(set) var items: [RafGramDownloadItem] = []
     public var caps: RafGramDownloadCaps {
         get {
-            guard let data = UserDefaults.standard.data(forKey: "rafgram.downloadCaps"),
+            guard let data = RafGramDefaults.shared.data(forKey: "rafgram.downloadCaps"),
                   let caps = try? JSONDecoder().decode(RafGramDownloadCaps.self, from: data) else {
                 return RafGramDownloadCaps()
             }
@@ -305,7 +305,7 @@ public final class RafGramDownloads: NSObject {
         }
         set {
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: "rafgram.downloadCaps")
+                RafGramDefaults.shared.set(data, forKey: "rafgram.downloadCaps")
             }
             pump()
             notify()
@@ -447,7 +447,7 @@ public final class RafGramDownloads: NSObject {
 
     private func notify() {
         DispatchQueue.main.async {
-            NotificationCenter.default.post(name: .rafGramDownloadsChanged, object: nil)
+            RafGramNotify.post(.rafGramDownloadsChanged)
         }
     }
 
@@ -690,7 +690,7 @@ public final class RafGramTemplates {
 
     public var all: [RafGramTemplate] {
         get {
-            guard let data = UserDefaults.standard.data(forKey: "rafgram.templates"),
+            guard let data = RafGramDefaults.shared.data(forKey: "rafgram.templates"),
                   let decoded = try? JSONDecoder().decode([RafGramTemplate].self, from: data) else {
                 return []
             }
@@ -700,9 +700,9 @@ public final class RafGramTemplates {
         }
         set {
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: "rafgram.templates")
+                RafGramDefaults.shared.set(data, forKey: "rafgram.templates")
             }
-            NotificationCenter.default.post(name: .rafGramToolsChanged, object: nil)
+            RafGramNotify.post(.rafGramToolsChanged)
         }
     }
 
@@ -761,7 +761,7 @@ public final class RafGramReminders {
 
     public var all: [RafGramReminder] {
         get {
-            guard let data = UserDefaults.standard.data(forKey: "rafgram.reminders"),
+            guard let data = RafGramDefaults.shared.data(forKey: "rafgram.reminders"),
                   let decoded = try? JSONDecoder().decode([RafGramReminder].self, from: data) else {
                 return []
             }
@@ -769,9 +769,9 @@ public final class RafGramReminders {
         }
         set {
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: "rafgram.reminders")
+                RafGramDefaults.shared.set(data, forKey: "rafgram.reminders")
             }
-            NotificationCenter.default.post(name: .rafGramToolsChanged, object: nil)
+            RafGramNotify.post(.rafGramToolsChanged)
         }
     }
 

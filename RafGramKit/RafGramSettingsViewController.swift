@@ -15,7 +15,8 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         searchQuery = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces)
         tableView.reloadData()
     }
-    private let sections: [(title: String, features: [RafGramFeature])] = [
+    private var sections: [(title: String, features: [RafGramFeature])] { Self.rawSections.map { ($0.title, $0.features.filter(\.isWiredInSettings)) } }
+    private static let rawSections: [(title: String, features: [RafGramFeature])] = [
         ("الاتصال", [.proxyWatchdog]),
         ("الشبح", [.ghostRead, .ghostTyping, .ghostOnline, .ghostStories]),
         ("المحذوف والمعدّل", [.keepDeleted, .keepEdited]),
@@ -46,13 +47,46 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "feature")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "action")
         navigationItem.largeTitleDisplayMode = .never
-        if RafGramStore.shared.isOn(.searchSettings) {
+        // Search is always available; it needs no toggle.
+        if true {
             let search = UISearchController(searchResultsController: nil)
             search.searchResultsUpdater = self
             search.obscuresBackgroundDuringPresentation = false
             search.searchBar.placeholder = "ابحث بالإعدادات"
             navigationItem.searchController = search
             definesPresentationContext = true
+        }
+    }
+
+    /// Telegram-style coloured rounded-square icon tile.
+    private func icon(_ symbol: String, _ color: UIColor) -> UIImage? {
+        let size = CGSize(width: 29, height: 29)
+        let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        guard let glyph = UIImage(systemName: symbol, withConfiguration: config) else { return nil }
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            color.setFill()
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 7).fill()
+            let glyphSize = glyph.size
+            glyph.withTintColor(.white, renderingMode: .alwaysOriginal).draw(
+                in: CGRect(x: (size.width - glyphSize.width) / 2,
+                           y: (size.height - glyphSize.height) / 2,
+                           width: glyphSize.width, height: glyphSize.height))
+        }
+    }
+
+    private func sectionIcon(_ section: Int) -> UIImage? {
+        switch section {
+        case 0: return icon("antenna.radiowaves.left.and.right", .systemGreen)
+        case 1: return icon("eye.slash.fill", .systemPurple)
+        case 2: return icon("clock.arrow.circlepath", .systemOrange)
+        case 3: return icon("tray.and.arrow.down.fill", .systemBlue)
+        case 4: return icon("lock.shield.fill", .systemIndigo)
+        case 5: return icon("wrench.and.screwdriver.fill", .systemTeal)
+        case 6: return icon("slider.horizontal.3", .systemPink)
+        case 7: return icon("textformat", .systemBrown)
+        case 8: return icon("network", .systemCyan)
+        case 9: return icon("photo.fill", .systemMint)
+        default: return icon("lock.doc.fill", .systemGray)
         }
     }
 
@@ -65,15 +99,38 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
 
     public override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch section {
-        case 1: return "ميزات الشبح تخالف شروط واجهة تيليغرام؛ فعّلها على مسؤوليتك وجرّبها بحساب ثانوي أولاً."
+        case 1: return "ملاحظة: ميزات الشبح تخالف شروط واجهة تيليغرام. جرّبها بحساب ثانوي أولاً، وفعّلها على مسؤوليتك."
         case sections.count: return "الأرشيف مشفر على جهازك فقط. المحادثات السرية لا تُحفظ أبداً."
         default: return nil
         }
     }
 
+    public override func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
+        guard let text = self.tableView(tableView, titleForFooterInSection: section) else { return nil }
+        let label = UILabel()
+        label.text = text
+        label.font = .preferredFont(forTextStyle: .footnote)
+        label.textColor = .secondaryLabel
+        label.numberOfLines = 0
+        label.semanticContentAttribute = .forceRightToLeft
+        label.textAlignment = .right
+        let container = UIView()
+        container.semanticContentAttribute = .forceRightToLeft
+        label.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: container.topAnchor, constant: 6),
+            label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -6),
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
+        ])
+        return container
+    }
+
     public override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         if isSearching { return max(filteredFeatures.count, 1) }
         guard section < sections.count else { return 3 }
+        if section == 0 { return sections[section].features.count + 1 }
         return sections[section].features.isEmpty ? 1 : sections[section].features.count
     }
 
@@ -92,6 +149,12 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
                 let toggle = UISwitch()
                 toggle.isOn = RafGramStore.shared.isOn(feature)
                 toggle.accessibilityIdentifier = feature.rawValue
+            toggle.accessibilityLabel = feature.titleAr
+            toggle.accessibilityHint = feature.detailAr
+            toggle.accessibilityValue = toggle.isOn ? "مفعّل" : "مطفي"
+                toggle.accessibilityLabel = feature.titleAr
+                toggle.accessibilityHint = feature.detailAr
+                toggle.accessibilityValue = toggle.isOn ? "مفعّل" : "مطفي"
                 toggle.addTarget(self, action: #selector(toggled(_:)), for: .valueChanged)
                 cell.accessoryView = toggle
             }
@@ -99,9 +162,22 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             cell.selectionStyle = .none
             return cell
         }
+        if indexPath.section == 0 && indexPath.row == sections[0].features.count {
+            let cell = tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath)
+            var content = cell.defaultContentConfiguration()
+            content.image = icon("waveform.path.ecg", .systemGreen)
+            content.text = "تشخيص الاتصال"
+            content.secondaryText = "حالة الاتصال وسرعته بلغة بسيطة"
+            cell.contentConfiguration = content
+            cell.accessoryView = nil
+            cell.accessoryType = .disclosureIndicator
+            cell.selectionStyle = .default
+            return cell
+        }
         if indexPath.section < sections.count && sections[indexPath.section].features.isEmpty {
             let cell = tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath)
             var content = cell.defaultContentConfiguration()
+            content.image = sectionIcon(indexPath.section)
             switch sections[indexPath.section].title {
             case "الخط":
                 let prefs = RafGramStore.shared.fontPrefs
@@ -122,12 +198,16 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             let feature = sections[indexPath.section].features[indexPath.row]
             let cell = tableView.dequeueReusableCell(withIdentifier: "feature", for: indexPath)
             var content = cell.defaultContentConfiguration()
+            content.image = sectionIcon(indexPath.section)
             content.text = feature.titleAr
             content.secondaryText = feature.detailAr
             cell.contentConfiguration = content
             let toggle = UISwitch()
             toggle.isOn = RafGramStore.shared.isOn(feature)
             toggle.accessibilityIdentifier = feature.rawValue
+            toggle.accessibilityLabel = feature.titleAr
+            toggle.accessibilityHint = feature.detailAr
+            toggle.accessibilityValue = toggle.isOn ? "مفعّل" : "مطفي"
             toggle.addTarget(self, action: #selector(toggled(_:)), for: .valueChanged)
             cell.accessoryView = toggle
             cell.selectionStyle = .none
@@ -135,13 +215,14 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath)
         var content = cell.defaultContentConfiguration()
+        content.image = sectionIcon(sections.count)
         if indexPath.row == 0 {
             content.text = "إدارة المخفية والمقفلة"
             content.secondaryText = "خلف بصمة أو رمز الجهاز"
             cell.accessoryType = .disclosureIndicator
         } else if indexPath.row == 1 {
             content.text = "المحذوف والمعدّل المحفوظ"
-            content.secondaryText = "\(RafGramStore.shared.entries().count) عنصر"
+            content.secondaryText = RafGramArabicPlurals.items(RafGramStore.shared.entryCount())
             cell.accessoryType = .disclosureIndicator
         } else {
             content.text = "مسح الخزنة"
@@ -171,6 +252,10 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
 
     public override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        if indexPath.section == 0 && indexPath.row == sections[0].features.count {
+            navigationController?.pushViewController(RafGramConnectionDiagnosticsViewController(), animated: true)
+            return
+        }
         if indexPath.section < sections.count && sections[indexPath.section].features.isEmpty {
             let vc: UIViewController
             switch sections[indexPath.section].title {
@@ -199,6 +284,107 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             })
             present(alert, animated: true)
         }
+    }
+}
+
+/// Calm diagnostics: one large status first; technical detail only here,
+/// never on the main Settings page.
+final class RafGramConnectionDiagnosticsViewController: UITableViewController {
+    init() { super.init(style: .insetGrouped); title = "تشخيص الاتصال" }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.semanticContentAttribute = .forceRightToLeft
+        tableView.semanticContentAttribute = .forceRightToLeft
+        navigationController?.navigationBar.semanticContentAttribute = .forceRightToLeft
+        view.tintColor = UIColor(red: 0.07, green: 0.42, blue: 0.30, alpha: 1)
+        tableView.backgroundColor = .systemGroupedBackground
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 76
+        tableView.sectionHeaderHeight = 36
+        tableView.sectionFooterHeight = 28
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        tableView.reloadData()
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { 3 }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        ["الحالة الآن", "آخر إجراء", "تفاصيل تقنية"][section]
+    }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        section == 2 ? "هذه التفاصيل للتشخيص فقط، ولا تحتاجها بالاستعمال اليومي." : nil
+    }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        [1, 1, 4][section]
+    }
+    override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        indexPath.section == 0 ? 132 : 72
+    }
+
+    private var activeEntry: RafGramProxyEntry? {
+        RafGramProxyPool.shared.entries.first { $0.id == RafGramProxyPool.shared.activeId }
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "d") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "d")
+        cell.selectionStyle = .none
+        cell.accessoryType = .none
+        cell.semanticContentAttribute = .forceRightToLeft
+        cell.textLabel?.semanticContentAttribute = .forceRightToLeft
+        cell.detailTextLabel?.semanticContentAttribute = .forceRightToLeft
+        cell.textLabel?.textAlignment = .right
+        cell.detailTextLabel?.textAlignment = .right
+        cell.textLabel?.numberOfLines = 0
+        cell.detailTextLabel?.numberOfLines = 0
+
+        switch (indexPath.section, indexPath.row) {
+        case (0, 0):
+            if let ms = activeEntry?.ewmaMs {
+                cell.textLabel?.text = String(format: "%.0f", ms)
+                cell.detailTextLabel?.text = "مللي ثانية — \(RafGramProxyPool.shared.statusAr)"
+            } else {
+                cell.textLabel?.text = "مباشر"
+                cell.detailTextLabel?.text = RafGramProxyPool.shared.statusAr
+            }
+            cell.textLabel?.font = .systemFont(ofSize: 44, weight: .bold)
+            cell.detailTextLabel?.font = .preferredFont(forTextStyle: .body)
+            cell.detailTextLabel?.textColor = .secondaryLabel
+        case (1, 0):
+            cell.textLabel?.font = .preferredFont(forTextStyle: .headline)
+            cell.detailTextLabel?.font = .preferredFont(forTextStyle: .body)
+            cell.detailTextLabel?.textColor = .secondaryLabel
+            if let action = RafGramProxyWatchdog.shared.lastActionAr,
+               let at = RafGramProxyWatchdog.shared.lastActionAt {
+                cell.textLabel?.text = action
+                cell.detailTextLabel?.text = DateFormatter.localizedString(from: at, dateStyle: .none, timeStyle: .medium)
+            } else {
+                cell.textLabel?.text = "لا إجراء بعد"
+                cell.detailTextLabel?.text = "الاتصال لم يعلق على «يتم التحديث»"
+            }
+        default:
+            cell.textLabel?.font = .preferredFont(forTextStyle: .body)
+            cell.detailTextLabel?.font = .preferredFont(forTextStyle: .subheadline)
+            cell.detailTextLabel?.textColor = .secondaryLabel
+            switch indexPath.row {
+            case 0:
+                cell.textLabel?.text = "فحص الاتصال"
+                cell.detailTextLabel?.text = "مصافحة MTProto حقيقية (res_pq)، مو مجرد ping"
+            case 1:
+                cell.textLabel?.text = "مركز البيانات"
+                cell.detailTextLabel?.text = RafGramProxyWatchdog.shared.currentPathLabel?() ?? "يظهر هنا عند توفره من الاتصال الحالي (مثل DC4)"
+            case 2:
+                cell.textLabel?.text = "البروكسيات المحفوظة"
+                cell.detailTextLabel?.text = "\(RafGramProxyPool.shared.entries.count) — الأسرار محفوظة على الجهاز فقط"
+            default:
+                cell.textLabel?.text = "بصمة البناء"
+                cell.detailTextLabel?.text = "SHA-256 منشورة مع كل إصدار للتحقق من الملف"
+            }
+        }
+        return cell
     }
 }
 

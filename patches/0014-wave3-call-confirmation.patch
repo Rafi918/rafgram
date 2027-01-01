@@ -10,20 +10,24 @@ index fcb2d3ab..3a2c6692 100644
  
  private final class DeviceSpecificContactImportContext {
      let disposable = MetaDisposable()
-@@ -1063,6 +1064,16 @@ public final class AccountContextImpl: AccountContext {
+@@ -1063,6 +1064,19 @@ public final class AccountContextImpl: AccountContext {
      }
      
-     public func requestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
-+        // RafGram call confirmation: ask before starting any call.
+-    public func requestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
++    public func requestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
++        // RafGram call confirmation: ask first, then run the original
++        // path so .alreadyInProgress handling is preserved exactly.
 +        if RafGramStore.shared.isOn(.callConfirmation, accountPeerId: self.account.peerId.toInt64()) {
 +            let presentationData = self.sharedContext.currentPresentationData.with { $0 }
 +            self.sharedContext.mainWindow?.present(textAlertController(context: self, title: "بدء المكالمة؟", text: isVideo ? "مكالمة فيديو" : "مكالمة صوتية", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: { [weak self] in
-+                guard let strongSelf = self else { return }
-+                let _ = strongSelf.sharedContext.callManager?.requestCall(context: strongSelf, peerId: peerId, isVideo: isVideo, endCurrentIfAny: false)
-+                completion()
++                self?.requestCallInternal(peerId: peerId, isVideo: isVideo, completion: completion)
 +            })]), on: .root)
 +            return
 +        }
++        requestCallInternal(peerId: peerId, isVideo: isVideo, completion: completion)
++    }
++
++    private func requestCallInternal(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
          guard let callResult = self.sharedContext.callManager?.requestCall(context: self, peerId: peerId, isVideo: isVideo, endCurrentIfAny: false) else {
              return
          }

@@ -21,11 +21,11 @@ public extension RafGramStore {
 
     func wallpaper(peerId: Int64? = nil) -> RafGramWallpaperPrefs {
         if let peerId = peerId,
-           let data = UserDefaults.standard.data(forKey: wallpaperKey(peerId: peerId)),
+           let data = RafGramDefaults.shared.data(forKey: wallpaperKey(peerId: peerId)),
            let prefs = try? JSONDecoder().decode(RafGramWallpaperPrefs.self, from: data) {
             return prefs
         }
-        guard let data = UserDefaults.standard.data(forKey: wallpaperKey(peerId: nil)),
+        guard let data = RafGramDefaults.shared.data(forKey: wallpaperKey(peerId: nil)),
               let prefs = try? JSONDecoder().decode(RafGramWallpaperPrefs.self, from: data) else {
             return RafGramWallpaperPrefs()
         }
@@ -34,9 +34,9 @@ public extension RafGramStore {
 
     func setWallpaper(_ prefs: RafGramWallpaperPrefs, peerId: Int64? = nil) {
         if let data = try? JSONEncoder().encode(prefs) {
-            UserDefaults.standard.set(data, forKey: wallpaperKey(peerId: peerId))
+            RafGramDefaults.shared.set(data, forKey: wallpaperKey(peerId: peerId))
         }
-        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+        RafGramNotify.post(.rafGramFlagsChanged)
     }
 
     /// Rendered background image honoring blur + dim; nil for "none".

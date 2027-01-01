@@ -97,7 +97,7 @@ public struct RafGramWave2Policy: Equatable {
     public static let proactiveDeletedMediaKey = "rafgram.wave2.proactiveDeletedMedia"
 
     public static var current: RafGramWave2Policy {
-        let defaults = UserDefaults.standard
+        let defaults = RafGramDefaults.shared
         func megabytes(_ key: String, fallback: Int64, range: ClosedRange<Int64>) -> Int64 {
             guard defaults.object(forKey: key) != nil else { return fallback }
             let mb = Int64(defaults.integer(forKey: key))
@@ -143,7 +143,7 @@ public enum RafGramWave2Media {
     }
 
     private static func registry(accountKey: String) -> [String: Int64] {
-        let raw = UserDefaults.standard.dictionary(forKey: registryKey(accountKey: accountKey)) ?? [:]
+        let raw = RafGramDefaults.shared.dictionary(forKey: registryKey(accountKey: accountKey)) ?? [:]
         var result: [String: Int64] = [:]
         for (key, value) in raw {
             if let number = value as? NSNumber { result[key] = number.int64Value }
@@ -160,7 +160,7 @@ public enum RafGramWave2Media {
                 registry.removeValue(forKey: key)
             }
         }
-        UserDefaults.standard.set(registry.mapValues { NSNumber(value: $0) }, forKey: registryKey(accountKey: accountKey))
+        RafGramDefaults.shared.set(registry.mapValues { NSNumber(value: $0) }, forKey: registryKey(accountKey: accountKey))
     }
 
     public static func vaultBytesUsed(accountKey: String = RafGramStore.shared.accountKey) -> Int64 {
@@ -178,7 +178,7 @@ public enum RafGramWave2Media {
     /// this, dedupe and the vault budget keep counting deleted files.
     public static func clearRegistry(accountKey: String) {
         lock.lock()
-        UserDefaults.standard.removeObject(forKey: registryKey(accountKey: accountKey))
+        RafGramDefaults.shared.removeObject(forKey: registryKey(accountKey: accountKey))
         inFlight = inFlight.filter { !$0.hasPrefix("\(accountKey)|") }
         lock.unlock()
     }

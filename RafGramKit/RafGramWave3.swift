@@ -42,14 +42,14 @@ public enum RafGramWave3 {
         "rafgram.w3.\(name).\(accountKey)"
     }
     public static func keywordRules(accountKey: String) -> [KeywordRule] {
-        guard let data = UserDefaults.standard.data(forKey: defaultsKey("keywords", accountKey: accountKey)),
+        guard let data = RafGramDefaults.shared.data(forKey: defaultsKey("keywords", accountKey: accountKey)),
               let rules = try? JSONDecoder().decode([KeywordRule].self, from: data) else { return [] }
         return rules
     }
     public static func setKeywordRules(_ rules: [KeywordRule], accountKey: String) {
         let capped = Array(rules.prefix(200))
         if let data = try? JSONEncoder().encode(capped) {
-            UserDefaults.standard.set(data, forKey: defaultsKey("keywords", accountKey: accountKey))
+            RafGramDefaults.shared.set(data, forKey: defaultsKey("keywords", accountKey: accountKey))
         }
     }
 
@@ -71,28 +71,28 @@ public enum RafGramWave3 {
     public static func setDecoyPIN(_ pin: String, accountKey: String) {
         let salt = UUID().uuidString
         let hash = SHA256.hash(data: Data((salt + pin).utf8)).map { String(format: "%02x", $0) }.joined()
-        UserDefaults.standard.set("\(salt):\(hash)", forKey: defaultsKey("decoy", accountKey: accountKey))
+        RafGramDefaults.shared.set("\(salt):\(hash)", forKey: defaultsKey("decoy", accountKey: accountKey))
     }
     public static func isDecoyPIN(_ pin: String, accountKey: String) -> Bool {
-        guard let stored = UserDefaults.standard.string(forKey: defaultsKey("decoy", accountKey: accountKey)),
+        guard let stored = RafGramDefaults.shared.string(forKey: defaultsKey("decoy", accountKey: accountKey)),
               let sep = stored.firstIndex(of: ":") else { return false }
         let salt = String(stored[..<sep])
         let hash = SHA256.hash(data: Data((salt + pin).utf8)).map { String(format: "%02x", $0) }.joined()
         return hash == String(stored[stored.index(after: sep)...])
     }
     public static func clearDecoyPIN(accountKey: String) {
-        UserDefaults.standard.removeObject(forKey: defaultsKey("decoy", accountKey: accountKey))
+        RafGramDefaults.shared.removeObject(forKey: defaultsKey("decoy", accountKey: accountKey))
     }
 
     // MARK: Chat categories
     public static func category(peerId: Int64, accountKey: String) -> String? {
-        let map = UserDefaults.standard.dictionary(forKey: defaultsKey("categories", accountKey: accountKey)) as? [String: String]
+        let map = RafGramDefaults.shared.dictionary(forKey: defaultsKey("categories", accountKey: accountKey)) as? [String: String]
         return map?[String(peerId)]
     }
     public static func setCategory(_ category: String?, peerId: Int64, accountKey: String) {
-        var map = (UserDefaults.standard.dictionary(forKey: defaultsKey("categories", accountKey: accountKey)) as? [String: String]) ?? [:]
+        var map = (RafGramDefaults.shared.dictionary(forKey: defaultsKey("categories", accountKey: accountKey)) as? [String: String]) ?? [:]
         if let category, !category.isEmpty { map[String(peerId)] = category } else { map[String(peerId)] = nil }
-        UserDefaults.standard.set(map, forKey: defaultsKey("categories", accountKey: accountKey))
+        RafGramDefaults.shared.set(map, forKey: defaultsKey("categories", accountKey: accountKey))
     }
 
     // MARK: Unlimited local pins (above Telegram's server pin limit)
@@ -109,14 +109,14 @@ public enum RafGramWave3 {
         }
     }
     public static func localPins(accountKey: String) -> [LocalPin] {
-        guard let data = UserDefaults.standard.data(forKey: defaultsKey("localPins", accountKey: accountKey)),
+        guard let data = RafGramDefaults.shared.data(forKey: defaultsKey("localPins", accountKey: accountKey)),
               let list = try? JSONDecoder().decode([LocalPin].self, from: data) else { return [] }
         return list.sorted { $0.order < $1.order }
     }
     private static func saveLocalPins(_ list: [LocalPin], accountKey: String) {
         let renumbered = list.enumerated().map { LocalPin(peerId: $0.element.peerId, order: $0.offset, pinnedAt: $0.element.pinnedAt) }
         if let data = try? JSONEncoder().encode(renumbered) {
-            UserDefaults.standard.set(data, forKey: defaultsKey("localPins", accountKey: accountKey))
+            RafGramDefaults.shared.set(data, forKey: defaultsKey("localPins", accountKey: accountKey))
         }
     }
     /// No practical cap: any number of local pins, newest on top.
@@ -169,7 +169,7 @@ public enum RafGramWave3 {
         }
     }
     public static func localFolders(accountKey: String) -> [LocalFolder] {
-        guard let data = UserDefaults.standard.data(forKey: defaultsKey("localFolders", accountKey: accountKey)),
+        guard let data = RafGramDefaults.shared.data(forKey: defaultsKey("localFolders", accountKey: accountKey)),
               let list = try? JSONDecoder().decode([LocalFolder].self, from: data) else { return [] }
         return list.sorted { $0.order < $1.order }
     }
@@ -177,7 +177,7 @@ public enum RafGramWave3 {
         var renumbered = list
         for i in renumbered.indices { renumbered[i].order = i }
         if let data = try? JSONEncoder().encode(renumbered) {
-            UserDefaults.standard.set(data, forKey: defaultsKey("localFolders", accountKey: accountKey))
+            RafGramDefaults.shared.set(data, forKey: defaultsKey("localFolders", accountKey: accountKey))
         }
     }
     /// No practical cap on folder count or chats per folder.
@@ -216,7 +216,7 @@ public enum RafGramWave3 {
     /// One-time migration: wave-3 single categories become local folders.
     public static func migrateCategoriesToFolders(accountKey: String) {
         guard localFolders(accountKey: accountKey).isEmpty,
-              let map = UserDefaults.standard.dictionary(forKey: defaultsKey("categories", accountKey: accountKey)) as? [String: String],
+              let map = RafGramDefaults.shared.dictionary(forKey: defaultsKey("categories", accountKey: accountKey)) as? [String: String],
               !map.isEmpty else { return }
         var byName: [String: [Int64]] = [:]
         for (peer, name) in map { if let id = Int64(peer) { byName[name, default: []].append(id) } }
@@ -266,7 +266,7 @@ public enum RafGramWave3 {
     }
     public static let bookmarkCap = 500
     public static func bookmarks(accountKey: String) -> [Bookmark] {
-        guard let data = UserDefaults.standard.data(forKey: defaultsKey("bookmarks", accountKey: accountKey)),
+        guard let data = RafGramDefaults.shared.data(forKey: defaultsKey("bookmarks", accountKey: accountKey)),
               let list = try? JSONDecoder().decode([Bookmark].self, from: data) else { return [] }
         return list
     }
@@ -283,7 +283,7 @@ public enum RafGramWave3 {
     }
     private static func saveBookmarks(_ list: [Bookmark], accountKey: String) {
         if let data = try? JSONEncoder().encode(list) {
-            UserDefaults.standard.set(data, forKey: defaultsKey("bookmarks", accountKey: accountKey))
+            RafGramDefaults.shared.set(data, forKey: defaultsKey("bookmarks", accountKey: accountKey))
         }
     }
 

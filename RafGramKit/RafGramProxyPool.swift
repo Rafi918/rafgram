@@ -146,7 +146,7 @@ public final class RafGramProxyPool {
     }
 
     private func load() {
-        guard let data = UserDefaults.standard.data(forKey: key),
+        guard let data = RafGramDefaults.shared.data(forKey: key),
               var decoded = try? JSONDecoder().decode([RafGramProxyEntry].self, from: data) else { return }
         let secrets = loadSecrets()
         var migratedPlaintext = false
@@ -170,7 +170,7 @@ public final class RafGramProxyPool {
             var copy = entry; copy.secretHex = ""; copy.username = nil; copy.password = nil; return copy
         }
         if let data = try? JSONEncoder().encode(scrubbed) {
-            UserDefaults.standard.set(data, forKey: key)
+            RafGramDefaults.shared.set(data, forKey: key)
         }
     }
 
@@ -235,7 +235,7 @@ public final class RafGramProxyPool {
             statusAr = "رجعنا للمباشر — \(reasonAr)"
             activate?(nil)
         }
-        NotificationCenter.default.post(name: .rafGramFlagsChanged, object: nil)
+        RafGramNotify.post(.rafGramFlagsChanged)
     }
 
     public func activateBest() {

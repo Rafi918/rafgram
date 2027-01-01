@@ -5,7 +5,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=root
+User=rafgram
+Group=rafgram
 WorkingDirectory=/data/rafgram-companion/app
 EnvironmentFile=/data/rafgram-companion/env
 ExecStart=/data/rafgram-companion/venv/bin/python -m rafgram_companion.cli run %i
@@ -17,6 +18,10 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/data/rafgram-companion /dev/shm
 PrivateTmp=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectHome=true
+ProtectKernelTunables=true
+LockPersonality=true
 
 [Install]
 WantedBy=multi-user.target

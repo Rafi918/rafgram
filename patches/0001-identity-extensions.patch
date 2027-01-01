@@ -49,7 +49,8 @@ diff --git a/Telegram/BUILD b/Telegram/BUILD
 -            ":IntentsExtension",
 -            ":WidgetExtension",
 -            ":BroadcastUploadExtension",
-         ] + ([":WidgetRuntimeExtension"] if telegram_has_widget_runtime_extension else []),
+-        ] + ([":WidgetRuntimeExtension"] if telegram_has_widget_runtime_extension else []),
++        ],
      }),
      # Embed the in-repo tgwatch watch app (Telegram/WatchApp) under Watch/ only when
 diff --git a/Telegram/Telegram-iOS/Telegram.icon/icon.json b/Telegram/Telegram-iOS/Telegram.icon/icon.json
