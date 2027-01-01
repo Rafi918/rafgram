@@ -1,0 +1,47 @@
+diff --git a/submodules/TelegramUI/Sources/NavigateToChatController.swift b/submodules/TelegramUI/Sources/NavigateToChatController.swift
+--- a/submodules/TelegramUI/Sources/NavigateToChatController.swift
++++ b/submodules/TelegramUI/Sources/NavigateToChatController.swift
+@@ -354,11 +354,17 @@
+             let resolvedKeepStack: Bool
+             switch params.keepStack {
+             case .default:
+-                if params.navigationController.viewControllers.contains(where: { $0 is StoryContainerScreen }) {
+-                    resolvedKeepStack = true
+-                } else {
+-                    resolvedKeepStack = params.context.sharedContext.immediateExperimentalUISettings.keepChatNavigationStack
+-                }
++                // RafGram navigation fix (device report 2027-01-02: after
++                // entering one chat, opening any channel/group and going
++                // back returned to that same chat). The experimental
++                // keepChatNavigationStack setting stacks each new chat on
++                // top of the previous one, so Back lands on the stale
++                // chat instead of the list. RafGram ignores that setting:
++                // a default navigation always replaces the chat stack
++                // (TabBar/root list + target), exactly like official
++                // Telegram with the experiment off. Explicit .always
++                // callers and story-container flows keep their stack.
++                resolvedKeepStack = params.navigationController.viewControllers.contains(where: { $0 is StoryContainerScreen })
+             case .always:
+                 resolvedKeepStack = true
+             case .never:
+@@ -379,7 +385,19 @@
+                     if controller is ForumCreateTopicScreen {
+                         return false
+                     }
+-                    if controller is ChatListController {
++                    if let chatListController = controller as? ChatListController {
++                        // Drop a stale forum/saved-messages list belonging
++                        // to a different peer: keeping it under the new
++                        // chat makes Back return to the previous
++                        // channel/group instead of the root list.
++                        switch chatListController.location {
++                        case .chatList:
++                            break
++                        case let .forum(peerId), let .savedMessagesChats(peerId):
++                            if peerId != params.chatLocation.asChatLocation.peerId {
++                                return false
++                            }
++                        }
+                         if let parentGroupId = params.parentGroupId {
+                             return parentGroupId != .root
+                         } else {

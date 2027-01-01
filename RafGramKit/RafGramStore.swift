@@ -555,6 +555,26 @@ public final class RafGramStore {
             .first
     }
 
+    /// Previous versions of one edited message, oldest first. Targeted
+    /// by filename prefix: decrypts only this message's edited entries,
+    /// never the whole vault. Call off the main thread.
+    public func editedHistory(peerId: Int64, messageId: Int32,
+                              accountPeerId: Int64) -> [ArchiveEntry] {
+        let key = "\(accountPeerId)"
+        let dir = vaultDir(accountKey: key)
+        let prefix = "\(peerId)_\(messageId)_edited_"
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "vault" }
+            .compactMap { url -> ArchiveEntry? in
+                guard let sealed = try? Data(contentsOf: url),
+                      let json = open(sealed, accountKey: key),
+                      let entry = try? JSONDecoder().decode(ArchiveEntry.self, from: json),
+                      entry.kind == "edited" else { return nil }
+                return entry
+            }
+            .sorted { $0.capturedAt < $1.capturedAt }
+    }
+
     public func openMedia(fileName: String) -> Data? {
         let key = accountKey
         let url = vaultDir(accountKey: key).appendingPathComponent(fileName)

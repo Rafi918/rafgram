@@ -36,3 +36,5 @@ Status and honest limits: docs/WAVE2_AR.md.
   per-chat on/off from that bar, on-device Apple Translation first and
   Telegram's own server translation as fallback — no paid key, no
   third-party translator. Secret chats stay excluded upstream.
+- 0019 edited history in message context menu (tap-only targeted decrypt)
+- 0020 navigation stack fix: default chat navigation never stacks on a stale chat/forum list
