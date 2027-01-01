@@ -1,0 +1,204 @@
+name: Build RafGram IPA (Bitrise Build Hub)
+
+# Overlay design: this repository holds only RafGram docs, RafGramKit and
+# patches. The workflow clones the pinned upstream Telegram-iOS release at
+# build time, applies our patches, then builds. See docs/IMPORT_UPSTREAM.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish a GitHub Release with the IPA and SHA-256
+        type: boolean
+        default: false
+      runner_label:
+        description: Bitrise Build Hub pool label (bitrise-runner-<pool-name>)
+        type: string
+        default: bitrise-runner-rafgram
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rafgram-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  RAFGRAM_BUNDLE_ID: me.devrafi.rafgram
+  RAFGRAM_TEAM_ID: RAFGRAM001
+  UPSTREAM_REPO: https://github.com/TelegramMessenger/Telegram-iOS.git
+  UPSTREAM_TAG: release-13.5
+  UPSTREAM_COMMIT: 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner_label }}
+    timeout-minutes: 350
+    steps:
+      - name: Checkout RafGram overlay
+        uses: actions/checkout@v4
+        with:
+          path: overlay
+
+      - name: Verify API secrets exist (values never printed)
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          missing=0
+          if [ -z "$TG_API_ID" ]; then echo "::error::TG_API_ID secret is missing. See overlay/docs/API_ID_AR.md"; missing=1; fi
+          if [ -z "$TG_API_HASH" ]; then echo "::error::TG_API_HASH secret is missing. See overlay/docs/API_ID_AR.md"; missing=1; fi
+          exit $missing
+
+      - name: Free disk space
+        run: |
+          df -h /
+          rm -rf /Applications/Xcode_15*.app /Applications/Xcode_16.0*.app 2>/dev/null || true
+          df -h /
+
+      - name: Clone pinned upstream Telegram-iOS
+        run: |
+          git clone --depth 1 --branch "$UPSTREAM_TAG" "$UPSTREAM_REPO" upstream
+          cd upstream
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+          echo "upstream HEAD: $HEAD_COMMIT"
+          if [ "$HEAD_COMMIT" != "$UPSTREAM_COMMIT" ]; then
+            echo "::error::Upstream $UPSTREAM_TAG moved: expected $UPSTREAM_COMMIT, got $HEAD_COMMIT. Update UPSTREAM.md and this workflow deliberately."
+            exit 1
+          fi
+          git submodule update --init --recursive --depth 1
+          test -f build-system/Make/Make.py
+
+      - name: Apply RafGram overlay and patches
+        run: |
+          mkdir -p upstream/build-system/rafgram upstream/RafGramKit
+          cp -R overlay/build-system/rafgram/. upstream/build-system/rafgram/
+          cp -R overlay/RafGramKit/. upstream/RafGramKit/
+          shopt -s nullglob
+          patches=(overlay/patches/*.patch)
+          if [ "${#patches[@]}" -eq 0 ]; then
+            echo "No .patch files yet; building clean upstream with RafGram identity."
+          else
+            for p in "${patches[@]}"; do
+              echo "Applying $p"
+              git -C upstream apply --check "../$p"
+              git -C upstream apply "../$p"
+            done
+          fi
+          git -C upstream status --porcelain | head -50
+
+      - name: Cache Bazel
+        uses: actions/cache@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: rafgram-bazel-${{ hashFiles('upstream/versions.json', 'upstream/MODULE.bazel.lock') }}
+          restore-keys: |
+            rafgram-bazel-
+
+      - name: Select newest Xcode
+        run: |
+          ls /Applications | grep -i xcode || true
+          XCODE_APP="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          echo "Using $XCODE_APP"
+          xcode-select -s "$XCODE_APP" 2>/dev/null || sudo xcode-select -s "$XCODE_APP" 2>/dev/null || true
+          xcodebuild -version
+
+      - name: Generate RafGram codesigning data
+        working-directory: upstream
+        run: |
+          python3 build-system/rafgram/generate_codesigning.py \
+            --out "$RUNNER_TEMP/rafgram-codesigning" \
+            --bundle "$RAFGRAM_BUNDLE_ID" \
+            --team "$RAFGRAM_TEAM_ID"
+          ls "$RUNNER_TEMP/rafgram-codesigning/profiles"
+
+      - name: Import SelfSigned certificate into keychain
+        working-directory: upstream
+        run: |
+          python3 - <<'EOF'
+          import os, re, sys
+          sys.path.insert(0, "build-system/Make")
+          from GenerateProfiles import setup_temp_keychain
+          src = open("build-system/Make/GenerateProfiles.py").read()
+          pw = re.search(r"""p12_password\s*=\s*['\"]([^'\"]*)['\"]""", src).group(1)
+          p12 = os.path.join(os.environ["RUNNER_TEMP"], "rafgram-codesigning", "certs", "SelfSigned.p12")
+          kc = setup_temp_keychain(p12, pw)
+          print("keychain ready:", kc)
+          EOF
+          security find-identity -v -p codesigning
+
+      - name: Write build configuration from secrets
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          cfg = {
+              "bundle_id": os.environ["RAFGRAM_BUNDLE_ID"],
+              "api_id": os.environ["TG_API_ID"],
+              "api_hash": os.environ["TG_API_HASH"],
+              "team_id": os.environ["RAFGRAM_TEAM_ID"],
+              "is_internal_build": "true",
+              "is_appstore_build": "false",
+              "appstore_id": "0",
+              "app_specific_url_scheme": "rafgram",
+              "premium_iap_product_id": "",
+              "enable_siri": False,
+              "enable_icloud": False,
+          }
+          path = os.path.join(os.environ["RUNNER_TEMP"], "configuration.json")
+          with open(path, "w") as f:
+              json.dump(cfg, f, indent=2)
+          print("configuration written (api_id len %d, api_hash len %d)" % (len(cfg["api_id"]), len(cfg["api_hash"])))
+          EOF
+
+      - name: Build IPA (release_arm64)
+        working-directory: upstream
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          python3 build-system/Make/Make.py \
+            --cacheDir="$HOME/telegram-bazel-cache" \
+            --overrideXcodeVersion \
+            build \
+            --configurationPath="$RUNNER_TEMP/configuration.json" \
+            --codesigningInformationPath="$RUNNER_TEMP/rafgram-codesigning" \
+            --buildNumber=${{ github.run_number }} \
+            --configuration=release_arm64 \
+            --outputBuildArtifactsPath="$GITHUB_WORKSPACE/artifacts"
+          ls -la "$GITHUB_WORKSPACE/artifacts"
+
+      - name: Package IPA with SHA-256
+        run: |
+          IPA="$(ls artifacts/*.ipa | head -1)"
+          cp "$IPA" artifacts/RafGram.ipa
+          cd artifacts
+          shasum -a 256 RafGram.ipa | tee RafGram.ipa.sha256
+          ls -la
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RafGram-IPA
+          path: |
+            artifacts/RafGram.ipa
+            artifacts/RafGram.ipa.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.publish_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v0.1-build${{ github.run_number }}"
+          fi
+          gh release create "$TAG" artifacts/RafGram.ipa artifacts/RafGram.ipa.sha256 \
+            --title "RafGram $TAG" \
+            --notes "Unsigned RafGram IPA built from Telegram-iOS $UPSTREAM_TAG ($UPSTREAM_COMMIT) plus the RafGram overlay. Re-sign with your own certificate before installing. Verify RafGram.ipa.sha256. Unofficial client using the Telegram API."
