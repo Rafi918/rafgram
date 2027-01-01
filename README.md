@@ -17,12 +17,14 @@ the Telegram API. It is not affiliated with Telegram Messenger Inc.
 
 ## Status
 
-Foundation phase. This repository currently holds the RafGram identity,
-build pipeline, feature registry and design documents. The upstream
-Telegram-iOS source import is documented in
-[docs/IMPORT_UPSTREAM.md](docs/IMPORT_UPSTREAM.md) and must land before the
-first IPA build can succeed; the workflow fails with a clear message until
-then, and until `TG_API_ID` / `TG_API_HASH` secrets are configured.
+Foundation phase. This repository is a clean overlay: it holds the
+RafGram identity, build pipeline, feature registry, design documents,
+`RafGramKit/` sources and `patches/` — not the 40k-file upstream tree.
+At build time the workflow clones the pinned Telegram-iOS release
+(`release-13.5`, see [UPSTREAM.md](UPSTREAM.md)), applies our patches and
+builds the IPA. See [docs/IMPORT_UPSTREAM.md](docs/IMPORT_UPSTREAM.md).
+The first build also needs `TG_API_ID` / `TG_API_HASH` repository
+Secrets; the workflow fails with a clear message until they exist.
 
 ## Principles
 
@@ -37,9 +39,11 @@ then, and until `TG_API_ID` / `TG_API_HASH` secrets are configured.
 
 ## Build
 
-GitHub Actions workflow `.github/workflows/build.yml` builds an unsigned IPA
-on `macos-26` with Bazel caching and publishes a SHA-256 checksum with each
-release. It reads `TG_API_ID` and `TG_API_HASH` from repository Secrets only.
+GitHub Actions workflow `.github/workflows/build.yml` clones the pinned
+upstream Telegram-iOS release, applies the RafGram overlay and patches,
+builds an unsigned IPA on `macos-26` with Bazel caching, and publishes a
+SHA-256 checksum with each release. It reads `TG_API_ID` and
+`TG_API_HASH` from repository Secrets only.
 See [docs/API_ID_AR.md](docs/API_ID_AR.md) for registration steps (Arabic).
 
 ## Licence

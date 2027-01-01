@@ -1,31 +1,48 @@
-# Importing upstream Telegram-iOS
+# Upstream overlay design
 
-RafGram tracks the official
-[TelegramMessenger/Telegram-iOS](https://github.com/TelegramMessenger/Telegram-iOS)
-source. A true GitHub fork would be named `Telegram-iOS`, so this repository
-keeps the `rafgram` name and imports upstream explicitly:
+RafGram does not import or vendor the Telegram-iOS source tree into this
+repository. Pushing ~40,536 upstream files would make every review and
+upstream update painful, so this repo stays a small, auditable overlay:
+
+- `docs/` — design, feature registry, security and proxy specs.
+- `RafGramKit/` — RafGram's own Swift sources.
+- `patches/` — reviewed `*.patch` diffs against upstream, applied in
+  filename order at build time. Mark RafGram code with `// RafGram`.
+- `build-system/rafgram/` — codesigning generator for the RafGram
+  bundle ID, copied into the upstream tree at build time.
+
+## Build-time flow (`.github/workflows/build.yml`)
+
+1. Check out this overlay repository into `overlay/`.
+2. Clone `TelegramMessenger/Telegram-iOS` tag `release-13.5` into
+   `upstream/` and verify HEAD equals the pinned commit
+   `4334a025cfdfcbf10ed5d98d5f07914797e7c19f` (recorded in `UPSTREAM.md`).
+   The build fails loudly if the tag ever moves.
+3. Initialise upstream submodules recursively, as upstream pins them.
+4. Copy `RafGramKit/` and `build-system/rafgram/` into the tree and
+   apply every `patches/*.patch` with `git apply --check` first.
+5. Generate RafGram fake-codesigning data, write the build configuration
+   from `TG_API_ID` / `TG_API_HASH` repository Secrets, and build
+   `release_arm64` with upstream's `build-system/Make/Make.py`.
+6. Publish the unsigned IPA with a SHA-256 checksum. Each user re-signs
+   it with their own certificate.
+
+## Local development
 
 ```bash
-git clone --recursive https://github.com/Rafi918/rafgram.git
-cd rafgram
-git remote add upstream https://github.com/TelegramMessenger/Telegram-iOS.git
-git fetch upstream
-# Import a pinned upstream release commit (record it in UPSTREAM.md):
-git merge --allow-unrelated-histories <upstream-release-commit>
-git submodule update --init --recursive
+git clone https://github.com/Rafi918/rafgram.git
+git clone --branch release-13.5 https://github.com/TelegramMessenger/Telegram-iOS.git
+cd Telegram-iOS && git submodule update --init --recursive
+# apply overlay patches, copy RafGramKit, then build with Make.py
 ```
 
-Rules:
+## Rules
 
-- Pin every import to a specific upstream commit and record it, with the
-  Telegram version, in `UPSTREAM.md`. Never import a moving branch blindly.
-- Keep the RafGram diff small and marked (`// RafGram`) so monthly upstream
-  merges stay reviewable. Security releases merge immediately.
-- Keep upstream licence notices intact (GPL).
-- Submodules are imported as upstream pins them; do not vendor random copies.
-- `build-system/rafgram/generate_codesigning.py` in this repo generates
-  fake-codesigning profiles for the RafGram bundle ID from upstream's
-  `build-system/fake-codesigning` templates at build time. The resulting
-  IPA is unsigned for distribution and must be re-signed by each user.
-- App-group fallback must be verified on first re-sign (free signing breaks
-  app-group names; a black screen here is a known failure mode).
+- Pin every upstream adoption to a specific commit in `UPSTREAM.md` and
+  the workflow together. Never track a moving branch.
+- Keep the RafGram diff small and marked so upstream updates stay
+  reviewable; adopt security releases immediately.
+- Keep upstream licence notices intact (GPL). The overlay publishes its
+  own source and patches accordingly.
+- App-group fallback must be verified on first re-sign (free signing
+  breaks app-group names; a black screen here is a known failure mode).
