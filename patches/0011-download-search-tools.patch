@@ -44,8 +44,8 @@ index c36fbc3..e65601b 100644
 +            // Search/download wiring lives in TelegramCore (patch 0012),
 +            // which may use Postbox; this screen may not.
 +            rafGramWireTools(account: context.account)
--            self.navigationController?.pushViewController(RafGramSettingsViewController(), animated: true)
-+            let rafGramSettings = RafGramSettingsViewController()
+-            self.navigationController?.pushViewController(RafGramSettingsViewController(addAccountAction: { [weak self] in self?.context.sharedContext.beginNewAuth(testingEnvironment: self?.context.account.testingEnvironment ?? false) }), animated: true)
++            let rafGramSettings = RafGramSettingsViewController(addAccountAction: { [weak self] in self?.context.sharedContext.beginNewAuth(testingEnvironment: self?.context.account.testingEnvironment ?? false) })
 +            RafGramWave2Tools.installToolsButton(on: rafGramSettings)
 +            self.present(UINavigationController(rootViewController: rafGramSettings), animated: true)
          case .dataAndStorage:

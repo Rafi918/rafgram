@@ -249,8 +249,10 @@ public enum RafGramFeature: String, CaseIterable {
          .callConfirmation].contains(self)
     }
 
-    /// On by default only for the connection watchdog (safe, no Terms risk).
-    public var defaultOn: Bool { self == .proxyWatchdog }
+    /// On by default: watchdog, deleted/edited retention and unlimited
+    /// accounts — core RafGram features must work on first open without
+    /// hunting a switch (device report 2027-01-02). Ghost stays off.
+    public var defaultOn: Bool { [.proxyWatchdog, .keepDeleted, .keepEdited, .unlimitedAccounts].contains(self) }
     public var isRisky: Bool { ![.proxyWatchdog, .hideStories, .templates, .reminders, .downloadManager, .superSearch, .translation, .keywordFilters, .streamerMode, .chatCategories, .bookmarks, .exportRedaction, .callConfirmation, .unlimitedPins, .unlimitedFolders, .pinsFoldersSync, .unreadReminder, .channelHistoryButton, .shareSettingsLink, .translateEntireChats, .accentColor, .voiceToText, .translateVoiceMessages, .disableAutoDownload, .askBeforeSending, .textStyle, .autoTextSuffix, .autoTranslate, .translateButton, .askTranslateOnSend, .newAlphabet, .autoSticker, .heartEffect, .viewOnceByDefault, .quickMenuChatList, .saveToFiles, .storiesPanel, .mutualContactBadge, .jumpToFirstMessage, .cameraPicker, .roundVideoBackCamera, .roundVideoFromGallery, .allAccounts, .searchSettings, .foreignNumbers].contains(self) }
 }
 

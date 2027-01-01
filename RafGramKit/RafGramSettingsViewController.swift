@@ -8,6 +8,9 @@ import UIKit
 
 public final class RafGramSettingsViewController: UITableViewController, UISearchResultsUpdating {
 
+    /// Host-injected native add-account flow (beginNewAuth).
+    public var addAccountAction: (() -> Void)?
+
     // MARK: - Row model
 
     private enum Nav: String {
@@ -19,13 +22,14 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         case nav(Nav)
         case language(RafGramSettingsLanguage)
         case wipeVault
+        case addAccount
 
         /// Deep link copied on long press, Novagram-style.
         var settingsLink: String? {
             switch self {
             case .feature(let feature): return "rafgram://settings/\(feature.rawValue)"
             case .nav(let nav): return "rafgram://settings/\(nav.rawValue)"
-            case .language, .wipeVault: return nil
+            case .language, .wipeVault, .addAccount: return nil
             }
         }
     }
@@ -46,6 +50,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             .nav(.diagnostics), .nav(.proxies), .feature(.proxyWatchdog),
         ]),
         Section(titleAr: "الحسابات", titleEn: "Accounts", rows: [
+            .addAccount,
             .feature(.unlimitedAccounts),
         ]),
         Section(titleAr: "المحادثة", titleEn: "Chat", rows: [
@@ -128,6 +133,9 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             case .language:
                 return ["لغة", "عربي", "العربية", "إنجليزي", "language", "arabic", "english"]
                     .contains { $0.contains(query) }
+            case .addAccount:
+                return ["حساب", "إضافة حساب", "حسابات", "account", "add account"]
+                    .contains { $0.contains(query) }
             case .wipeVault:
                 return false // destructive rows never surface in search
             }
@@ -144,6 +152,10 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
     public init() {
         super.init(style: .insetGrouped)
         title = "راف گرام"
+    }
+    public convenience init(addAccountAction: @escaping () -> Void) {
+        self.init()
+        self.addAccountAction = addAccountAction
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -251,6 +263,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         case .nav(.hiddenLocked): return icon("lock.shield.fill", .systemIndigo)
         case .language(.ar): return icon("globe", .systemGreen)
         case .language(.en): return icon("globe", .systemBlue)
+        case .addAccount: return icon("person.crop.circle.badge.plus", .systemGreen)
         case .wipeVault: return icon("trash.fill", .systemRed)
         }
     }
@@ -387,6 +400,11 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
                 ? t("واجهة إعدادات RafGram بالعربية", "RafGram settings in Arabic")
                 : t("واجهة إعدادات RafGram بالإنجليزية", "RafGram settings in English")
             cell.accessoryType = choice == lang ? .checkmark : .none
+        case .addAccount:
+            content.text = t("إضافة حساب", "Add account")
+            content.secondaryText = t("سجّل دخول حساب ثاني وبدّل بين حساباتك",
+                                      "Sign in another account and switch between them")
+            cell.accessoryType = .disclosureIndicator
         case .wipeVault:
             content.text = t("مسح الخزنة", "Clear vault")
             content.textProperties.color = .systemRed
@@ -442,6 +460,16 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             // so the flip is instant even if the observer is not ready.
             RafGramStore.shared.settingsLanguage = choice
             applyLanguage()
+        case .addAccount:
+            // Native Telegram add-account flow, injected by the host
+            // (patch 0003/0012). Dismiss first so auth presents cleanly.
+            let action = addAccountAction
+            if presentingViewController != nil {
+                dismiss(animated: true) { action?() }
+            } else {
+                navigationController?.popViewController(animated: true)
+                action?()
+            }
         case .wipeVault:
             let alert = UIAlertController(
                 title: t("مسح الخزنة؟", "Clear the vault?"),

@@ -119,7 +119,7 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Set
              RafGramStore.shared.syncAccount(peerId: context.account.peerId.toInt64())
 -            RafGramProxyWatchdog.shared.start()
 +            context.account.network.rafGramStartWatchdog(accountManager: context.sharedContext.accountManager)
-             self.navigationController?.pushViewController(RafGramSettingsViewController(), animated: true)
+             self.navigationController?.pushViewController(RafGramSettingsViewController(addAccountAction: { [weak self] in self?.context.sharedContext.beginNewAuth(testingEnvironment: self?.context.account.testingEnvironment ?? false) }), animated: true)
          case .dataAndStorage:
              self.trimPush(dataAndStorageController(context: context))
 diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift

@@ -173,7 +173,7 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Pe
  
  extension PeerInfoScreenNode {
      func openSettings(section: PeerInfoSettingsSection) {
-@@ -101,4 +102,20 @@
+@@ -101,4 +102,23 @@
          case .chatFolders:
              let controller = self.context.sharedContext.makeFilterSettingsController(context: self.context, modal: false, scrollToTags: false, dismissed: nil)
              push(controller)
@@ -186,6 +186,9 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Pe
 +            self.context.account.network.rafGramStartWatchdog(accountManager: self.context.sharedContext.accountManager)
 +            rafGramWireTools(account: self.context.account)
 +            let rafGramSettings = RafGramSettingsViewController()
++            rafGramSettings.addAccountAction = { [weak self] in
++                self?.context.sharedContext.beginNewAuth(testingEnvironment: self?.context.account.testingEnvironment ?? false)
++            }
 +            RafGramWave2Tools.installToolsButton(on: rafGramSettings)
 +            // RafGramSettingsViewController is a plain
 +            // UITableViewController, not a Display ViewController:
