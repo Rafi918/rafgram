@@ -1,18 +1,9 @@
-diff --git a/submodules/Postbox/AllowedImporters.txt b/submodules/Postbox/AllowedImporters.txt
---- a/submodules/Postbox/AllowedImporters.txt
-+++ b/submodules/Postbox/AllowedImporters.txt
-@@ -67,4 +67,5 @@
- submodules/TelegramUI/Components/MediaEditor/Sources/MediaEditorVideoExport.swift
- submodules/TelegramUI/Components/MediaEditorScreen/Sources/StorySource.swift
-+submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
- submodules/TelegramUI/Components/Resources/FetchVideoMediaResource/Sources/FetchVideoMediaResource.swift
- submodules/TelegramUI/Components/StickerPickerScreen/Sources/StickerPickerScreen.swift
 diff --git a/submodules/Postbox/AllowedPostboxAccess.txt b/submodules/Postbox/AllowedPostboxAccess.txt
 --- a/submodules/Postbox/AllowedPostboxAccess.txt
 +++ b/submodules/Postbox/AllowedPostboxAccess.txt
 @@ -172,4 +172,5 @@
  submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
  submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenAvatarSetup.swift
++submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
  submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoVisualMediaPaneNode.swift
-+submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
  submodules/TelegramUI/Components/PeerSelectionController/Sources/PeerSelectionController.swift
