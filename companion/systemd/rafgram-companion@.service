@@ -1,0 +1,22 @@
+[Unit]
+Description=RafGram companion capture (%i, read-only)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/data/rafgram-companion/app
+EnvironmentFile=/data/rafgram-companion/env
+ExecStart=/data/rafgram-companion/venv/bin/python -m rafgram_companion.cli run %i
+Restart=always
+RestartSec=10
+MemoryMax=512M
+CPUQuota=50%
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/data/rafgram-companion /dev/shm
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
