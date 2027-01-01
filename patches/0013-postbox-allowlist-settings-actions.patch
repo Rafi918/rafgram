@@ -1,0 +1,20 @@
+diff --git a/submodules/Postbox/AllowedImporters.txt b/submodules/Postbox/AllowedImporters.txt
+--- a/submodules/Postbox/AllowedImporters.txt
++++ b/submodules/Postbox/AllowedImporters.txt
+@@ -90,5 +90,6 @@
+ submodules/TelegramUniversalVideoContent/Sources/PlatformVideoContent.swift
+ submodules/TelegramUniversalVideoContent/Sources/SystemVideoContent.swift
+ submodules/TelegramUniversalVideoContent/Sources/WebEmbedVideoContent.swift
+ submodules/TemporaryCachedPeerDataManager/Sources/ChannelMemberCategoryListContext.swift
+ submodules/TemporaryCachedPeerDataManager/Sources/PeerChannelMemberCategoriesContextsManager.swift
++submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+diff --git a/submodules/Postbox/AllowedPostboxAccess.txt b/submodules/Postbox/AllowedPostboxAccess.txt
+--- a/submodules/Postbox/AllowedPostboxAccess.txt
++++ b/submodules/Postbox/AllowedPostboxAccess.txt
+@@ -233,5 +233,6 @@
+ submodules/TemporaryCachedPeerDataManager/Sources/PeerChannelMemberCategoriesContextsManager.swift
+ submodules/TranslateUI/Sources/ChatTranslation.swift
+ submodules/UndoUI/Sources/UndoOverlayControllerNode.swift
+ submodules/WallpaperBackgroundNode/Sources/WallpaperBackgroundNode.swift
+ submodules/WallpaperResources/Sources/WallpaperResources.swift
++submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
