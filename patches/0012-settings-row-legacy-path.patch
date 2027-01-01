@@ -44,18 +44,19 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Pe
  
  extension PeerInfoScreenNode {
      func openSettings(section: PeerInfoSettingsSection) {
-@@ -101,6 +102,105 @@ extension PeerInfoScreenNode {
+@@ -101,6 +102,106 @@ extension PeerInfoScreenNode {
          case .chatFolders:
              let controller = self.context.sharedContext.makeFilterSettingsController(context: self.context, modal: false, scrollToTags: false, dismissed: nil)
              push(controller)
 +        case .rafgram:
 +            RafGramStore.shared.accountKey = "\(self.context.account.peerId.toInt64())"
 +            RafGramProxyWatchdog.shared.start()
++            let rafGramContext = self.context
 +            // RafGram Wave 2 tools: wire the local super-search to the
 +            // on-device Postbox FTS index (no server search) and the
 +            // download manager to the real MediaBox fetch path.
 +            RafGramSuperSearch.shared.localMessageProvider = { variants, completion in
-+                let _ = (self.context.account.postbox.transaction { transaction -> [RafGramSearchHit] in
++                let _ = (rafGramContext.account.postbox.transaction { transaction -> [RafGramSearchHit] in
 +                    var seen: Set<String> = []
 +                    var hits: [RafGramSearchHit] = []
 +                    for variant in variants {
@@ -86,7 +87,7 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Pe
 +                }
 +                let disposables = DisposableSet()
 +                var finished = false
-+                let lookup = (self.context.account.postbox.transaction { transaction -> Message? in
++                let lookup = (rafGramContext.account.postbox.transaction { transaction -> Message? in
 +                    transaction.getMessage(MessageId(peerId: PeerId(peerId), namespace: Namespaces.Message.Cloud, id: messageId))
 +                } |> deliverOnMainQueue).startStandalone(next: { message in
 +                    guard let message = message else {
@@ -119,7 +120,7 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Pe
 +                        }
 +                        return
 +                    }
-+                    let mediaBox = self.context.account.postbox.mediaBox
++                    let mediaBox = rafGramContext.account.postbox.mediaBox
 +                    disposables.add(mediaBox.resourceStatus(resource).startStandalone(next: { status in
 +                        switch status {
 +                        case .Local:
