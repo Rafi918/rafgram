@@ -7,6 +7,7 @@ is documented in docs/COMPANION_AR.md.
 """
 from __future__ import annotations
 
+import hmac
 import ipaddress
 import json
 import os
@@ -53,23 +54,27 @@ class SyncServer:
             def _account(self) -> str | None:
                 auth = self.headers.get("Authorization", "")
                 if auth.startswith("Bearer "):
-                    return server.tokens.get(auth[7:].strip())
+                    presented = auth[7:].strip()
+                    for token, account in server.tokens.items():
+                        if hmac.compare_digest(presented, token):
+                            return account
                 return None
 
             def do_GET(self):
                 parsed = urlparse(self.path)
                 parts = [p for p in parsed.path.split("/") if p]
                 if parts == ["health"]:
-                    return self._send(200, json.dumps({
-                        "ok": True,
-                        "accounts": {n: a.stats() for n, a in server.archives.items()},
-                    }).encode())
+                    # Unauthenticated liveness only: no account names/stats.
+                    return self._send(200, b'{"ok": true}')
                 account = self._account()
                 if not account:
                     return self._send(401, b'{"error":"unauthorized"}')
                 archive = server.archives[account]
                 if parts == ["events"]:
-                    since = int(parse_qs(parsed.query).get("since", ["0"])[0])
+                    try:
+                        since = max(0, int(parse_qs(parsed.query).get("since", ["0"])[0]))
+                    except ValueError:
+                        return self._send(400, b'{"error":"bad since"}')
                     events = archive.events_since(since)
                     return self._send(200, json.dumps(
                         {"account": account, "events": events},
