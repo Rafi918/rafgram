@@ -1,10 +1,11 @@
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD
-@@ -12,5 +12,6 @@ swift_library(
+@@ -12,5 +12,7 @@ swift_library(
      deps = [
          "//submodules/UrlWhitelist",
 +        "//RafGramKit:RafGramKit",
++        "//submodules/TelegramUI/Components/Resources/FetchVideoMediaResource:FetchVideoMediaResource",
          "//submodules/TelegramUI/Components/NavigationBarNode",
          "//submodules/TelegramUI/Components/NavigationBarComponent",
          "//submodules/TelegramUI/Components/NavigationExpansionTransition",
@@ -35,20 +36,114 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Pe
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
-@@ -18,5 +18,6 @@ import InstantPageCache
+@@ -18,5 +18,7 @@ import InstantPageCache
  import WalletContext
  import UndoUI
 +import RafGramKit
++import FetchVideoMediaResource
  
  extension PeerInfoScreenNode {
      func openSettings(section: PeerInfoSettingsSection) {
-@@ -101,6 +102,12 @@ extension PeerInfoScreenNode {
+@@ -101,6 +102,105 @@ extension PeerInfoScreenNode {
          case .chatFolders:
              let controller = self.context.sharedContext.makeFilterSettingsController(context: self.context, modal: false, scrollToTags: false, dismissed: nil)
              push(controller)
 +        case .rafgram:
 +            RafGramStore.shared.accountKey = "\(self.context.account.peerId.toInt64())"
 +            RafGramProxyWatchdog.shared.start()
++            // RafGram Wave 2 tools: wire the local super-search to the
++            // on-device Postbox FTS index (no server search) and the
++            // download manager to the real MediaBox fetch path.
++            RafGramSuperSearch.shared.localMessageProvider = { variants, completion in
++                let _ = (self.context.account.postbox.transaction { transaction -> [RafGramSearchHit] in
++                    var seen: Set<String> = []
++                    var hits: [RafGramSearchHit] = []
++                    for variant in variants {
++                        for message in transaction.searchMessages(peerId: nil, query: variant, tags: nil) {
++                            let key = "\(message.id.peerId.toInt64()):\(message.id.id)"
++                            if seen.contains(key) {
++                                continue
++                            }
++                            seen.insert(key)
++                            hits.append(RafGramSearchHit(
++                                peerId: message.id.peerId.toInt64(),
++                                messageId: message.id.id,
++                                peerTitle: message.peers[message.id.peerId]?.debugDisplayTitle ?? "محادثة",
++                                text: message.text,
++                                timestamp: message.timestamp,
++                                kind: "message"))
++                        }
++                    }
++                    return hits
++                } |> deliverOnMainQueue).startStandalone(next: { hits in
++                    completion(hits)
++                })
++            }
++            RafGramDownloads.shared.telegramExecutor = { item, progress, completion in
++                guard case let .telegram(peerId, messageId) = item.source else {
++                    completion(nil, "مصدر تنزيل غير معروف")
++                    return {}
++                }
++                let disposables = DisposableSet()
++                var finished = false
++                let lookup = (self.context.account.postbox.transaction { transaction -> Message? in
++                    transaction.getMessage(MessageId(peerId: PeerId(peerId), namespace: Namespaces.Message.Cloud, id: messageId))
++                } |> deliverOnMainQueue).startStandalone(next: { message in
++                    guard let message = message else {
++                        if !finished {
++                            finished = true
++                            completion(nil, "الرسالة غير موجودة على هذا الجهاز")
++                        }
++                        return
++                    }
++                    var resource: MediaResource?
++                    var reference: MediaResourceReference?
++                    var totalBytes: Int64 = 0
++                    for media in message.media {
++                        if let file = media as? TelegramMediaFile {
++                            resource = file.resource
++                            totalBytes = file.size ?? 0
++                            reference = AnyMediaReference.message(message: MessageReference(message), media: file).resourceReference(file.resource)
++                            break
++                        } else if let image = media as? TelegramMediaImage,
++                                  let representation = largestImageRepresentation(image.representations) {
++                            resource = representation.resource
++                            reference = AnyMediaReference.message(message: MessageReference(message), media: image).resourceReference(representation.resource)
++                            break
++                        }
++                    }
++                    guard let resource = resource, let reference = reference else {
++                        if !finished {
++                            finished = true
++                            completion(nil, "لا وسائط قابلة للتنزيل في هذه الرسالة")
++                        }
++                        return
++                    }
++                    let mediaBox = self.context.account.postbox.mediaBox
++                    disposables.add(mediaBox.resourceStatus(resource).startStandalone(next: { status in
++                        switch status {
++                        case .Local:
++                            if !finished {
++                                finished = true
++                                progress(1.0, totalBytes, totalBytes)
++                                completion(mediaBox.completedResourcePath(resource), nil)
++                            }
++                        case let .Fetching(_, fraction), let .Remote(fraction), let .Paused(fraction):
++                            progress(Double(fraction), Int64(Double(totalBytes) * Double(fraction)), totalBytes)
++                        }
++                    }))
++                    disposables.add(fetchedMediaResource(mediaBox: mediaBox, userLocation: .other, userContentType: .other, reference: reference).startStandalone(error: { _ in
++                        if !finished {
++                            finished = true
++                            completion(nil, "تعذّر جلب الوسائط من الخادم")
++                        }
++                    }))
++                })
++                disposables.add(lookup)
++                return {
++                    disposables.dispose()
++                }
++            }
 +            let rafGramSettings = RafGramSettingsViewController()
 +            RafGramWave2Tools.installToolsButton(on: rafGramSettings)
 +            push(rafGramSettings)
