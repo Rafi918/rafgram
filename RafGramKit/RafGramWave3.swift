@@ -355,9 +355,17 @@ public extension RafGramWave3 {
         "rafgram://settings?f=" + enabled.map(\.rawValue).joined(separator: ",")
     }
     static func parseSettingsShareLink(_ link: String) -> [RafGramFeature] {
-        guard link.hasPrefix("rafgram://settings?f=") else { return [] }
-        return link.dropFirst("rafgram://settings?f=".count)
-            .split(separator: ",").compactMap { RafGramFeature(rawValue: String($0)) }
+        // Bulk form rafgram://settings?f=a,b and the single-row form
+        // copied on long press in Settings, rafgram://settings/<feature>.
+        if link.hasPrefix("rafgram://settings?f=") {
+            return link.dropFirst("rafgram://settings?f=".count)
+                .split(separator: ",").compactMap { RafGramFeature(rawValue: String($0)) }
+        }
+        if link.hasPrefix("rafgram://settings/") {
+            let name = String(link.dropFirst("rafgram://settings/".count))
+            return RafGramFeature(rawValue: name).map { [$0] } ?? []
+        }
+        return []
     }
     // Foreign numbers: allow own country codes, mute/block the rest
     enum ForeignDecision: Equatable { case allow, mute, block }

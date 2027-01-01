@@ -1,33 +1,145 @@
-// RafGram — one elegant Arabic Settings section, native look.
-// Every feature is an independent switch; risky ones warn before enabling.
+// RafGram — Novagram-style Settings: search on top, grouped sections,
+// a coloured icon and a short explanation under every row, settings
+// links on long press, and an Arabic/English language section that
+// flips this screen (titles, rows, search, RTL/LTR) between the two.
+// Only wired features appear as switches; unwired ones stay hidden.
 
 import UIKit
 
 public final class RafGramSettingsViewController: UITableViewController, UISearchResultsUpdating {
-    private var searchQuery = ""
-    private var filteredFeatures: [RafGramFeature] {
-        let all = sections.flatMap(\.features)
-        guard !searchQuery.isEmpty else { return all }
-        return all.filter { $0.titleAr.contains(searchQuery) || $0.detailAr.contains(searchQuery) }
+
+    // MARK: - Row model
+
+    private enum Nav: String {
+        case diagnostics, proxies, font, wallpaper, saved, hiddenLocked
     }
+
+    private enum Row {
+        case feature(RafGramFeature)
+        case nav(Nav)
+        case language(RafGramSettingsLanguage)
+        case wipeVault
+
+        /// Deep link copied on long press, Novagram-style.
+        var settingsLink: String? {
+            switch self {
+            case .feature(let feature): return "rafgram://settings/\(feature.rawValue)"
+            case .nav(let nav): return "rafgram://settings/\(nav.rawValue)"
+            case .language, .wipeVault: return nil
+            }
+        }
+    }
+
+    private struct Section {
+        let titleAr: String
+        let titleEn: String
+        var footerAr: String? = nil
+        var footerEn: String? = nil
+        let rows: [Row]
+    }
+
+    /// Novagram grouping, wired rows only: feature rows are filtered by
+    /// `isWiredInSettings` at build time so no dead switch can appear,
+    /// and a section left empty by that filter disappears entirely.
+    private static let sections: [Section] = [
+        Section(titleAr: "حول RafGram", titleEn: "About RafGram", rows: [
+            .nav(.diagnostics), .nav(.proxies), .feature(.proxyWatchdog),
+        ]),
+        Section(titleAr: "الحسابات", titleEn: "Accounts", rows: [
+            .feature(.unlimitedAccounts),
+        ]),
+        Section(titleAr: "المحادثة", titleEn: "Chat", rows: [
+            .feature(.templates), .feature(.reminders), .feature(.callConfirmation),
+        ]),
+        Section(titleAr: "الواجهة", titleEn: "Interface", rows: [
+            .nav(.font), .nav(.wallpaper), .feature(.hideStories), .feature(.hideSponsored),
+        ]),
+        Section(titleAr: "الرسائل", titleEn: "Messages",
+                footerAr: "المحفوظ على جهازك فقط. المحادثات السرية لا تُحفظ.",
+                footerEn: "Saved items stay on your device only. Secret chats are never saved.",
+                rows: [
+                    .feature(.keepDeleted), .feature(.keepEdited),
+                    .feature(.saveViewOnce), .feature(.saveRestricted),
+                    .nav(.saved), .wipeVault,
+                ]),
+        Section(titleAr: "الحماية", titleEn: "Protection",
+                footerAr: "وضع الشبح مطفأ افتراضياً ويخالف شروط تيليغرام. جرّبه بحساب ثانوي أولاً.",
+                footerEn: "Ghost mode is off by default and breaks Telegram's terms. Try it on a secondary account first.",
+                rows: [
+                    .feature(.ghostRead), .feature(.ghostTyping),
+                    .feature(.ghostOnline), .feature(.ghostStories),
+                    .feature(.hiddenChats), .feature(.chatLock), .nav(.hiddenLocked),
+                ]),
+        Section(titleAr: "الميزات", titleEn: "Features", rows: [
+            .feature(.superSearch), .feature(.translation), .feature(.downloadManager),
+        ]),
+        Section(titleAr: "اللغة", titleEn: "Language", rows: [
+            .language(.ar), .language(.en),
+        ]),
+    ].compactMap { section in
+        let rows = section.rows.filter { row in
+            if case .feature(let feature) = row { return feature.isWiredInSettings }
+            return true
+        }
+        guard !rows.isEmpty else { return nil }
+        return Section(titleAr: section.titleAr, titleEn: section.titleEn,
+                       footerAr: section.footerAr, footerEn: section.footerEn, rows: rows)
+    }
+
+    // MARK: - Language
+
+    private var lang: RafGramSettingsLanguage { RafGramStore.shared.settingsLanguage }
+    private func t(_ ar: String, _ en: String) -> String { lang == .ar ? ar : en }
+
+    /// Flip the whole screen: direction, title, search placeholder and
+    /// every section/row string follow the saved language.
+    private func applyLanguage() {
+        let attribute: UISemanticContentAttribute = lang == .ar ? .forceRightToLeft : .forceLeftToRight
+        view.semanticContentAttribute = attribute
+        tableView.semanticContentAttribute = attribute
+        navigationController?.navigationBar.semanticContentAttribute = attribute
+        navigationItem.searchController?.searchBar.semanticContentAttribute = attribute
+        navigationItem.searchController?.searchBar.placeholder = t("بحث", "Search")
+        title = t("راف گرام", "RafGram")
+        tableView.separatorInset = lang == .ar
+            ? UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 62)
+            : UIEdgeInsets(top: 0, left: 62, bottom: 0, right: 16)
+        tableView.reloadData()
+    }
+
+    // MARK: - Search (both languages, whatever the UI language is)
+
+    private var searchQuery = ""
     private var isSearching: Bool { !searchQuery.isEmpty }
+
+    private var searchResults: [Row] {
+        let query = searchQuery.lowercased()
+        guard !query.isEmpty else { return [] }
+        return Self.sections.flatMap(\.rows).filter { row in
+            switch row {
+            case .feature(let feature):
+                return [feature.titleAr, feature.detailAr, feature.titleEn,
+                        feature.detailEn, feature.rawValue]
+                    .contains { $0.lowercased().contains(query) }
+            case .nav(let nav):
+                let text = navText(nav)
+                return [text.titleAr, text.detailAr, text.titleEn, text.detailEn]
+                    .contains { $0.lowercased().contains(query) }
+            case .language:
+                return ["لغة", "عربي", "العربية", "إنجليزي", "language", "arabic", "english"]
+                    .contains { $0.contains(query) }
+            case .wipeVault:
+                return false // destructive rows never surface in search
+            }
+        }
+    }
+
     public func updateSearchResults(for searchController: UISearchController) {
         searchQuery = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces)
         tableView.reloadData()
     }
-    private let sections: [(title: String, features: [RafGramFeature])] = RafGramSettingsViewController.rawSections.map { ($0.title, $0.features.filter(\.isWiredInSettings)) }
-    private static let rawSections: [(title: String, features: [RafGramFeature])] = [
-        ("البروكسي", [.proxyWatchdog]),
-        ("وضع الشبح", [.ghostRead, .ghostTyping, .ghostOnline, .ghostStories]),
-        ("الخزنة", [.keepDeleted, .keepEdited]),
-        ("الحفظ", [.saveViewOnce, .saveRestricted, .hideSponsored, .hideStories]),
-        ("الخصوصية", [.hiddenChats, .hiddenChatsLongPress, .chatLock, .unlimitedAccounts, .allAccounts, .foreignNumbers, .disableAutoDownload]),
-        ("الأدوات", [.templates, .reminders, .unreadReminder, .downloadManager, .superSearch, .translation, .translateEntireChats, .autoTranslate, .translateButton, .askTranslateOnSend, .voiceToText, .translateVoiceMessages, .shareSettingsLink, .searchSettings]),
-        ("التحكم", [.keywordFilters, .streamerMode, .decoyPIN, .chatCategories, .bookmarks, .forwardNoSource, .exportRedaction, .callConfirmation, .unlimitedPins, .unlimitedFolders, .pinsFoldersSync, .channelHistoryButton, .autoAcceptRequests, .saveStoriesHD, .accentColor, .carPlay, .askBeforeSending, .textStyle, .autoTextSuffix, .newAlphabet, .autoSticker, .heartEffect, .viewOnceByDefault, .quickMenuChatList, .callRecording, .voiceChanger, .saveToFiles, .storiesPanel, .mutualContactBadge, .jumpToFirstMessage, .ghostModeButton, .cameraPicker, .roundVideoBackCamera, .roundVideoFromGallery]),
-        ("المظهر", []),
-        ("البروكسيات", []),
-        ("الخلفية", []),
-    ]
+
+    // MARK: - Lifecycle
 
     public init() {
         super.init(style: .insetGrouped)
@@ -37,24 +149,26 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        // Arabic-first even on an English-locale iPhone; system grouped
-        // colours follow light/dark, accent is RafGram palm green.
-        view.semanticContentAttribute = .forceRightToLeft
-        tableView.semanticContentAttribute = .forceRightToLeft
-        navigationController?.navigationBar.semanticContentAttribute = .forceRightToLeft
+        // System grouped colours follow light/dark; accent is palm green.
         view.tintColor = UIColor(red: 0.07, green: 0.42, blue: 0.30, alpha: 1)
         tableView.backgroundColor = .systemGroupedBackground
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "feature")
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "action")
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
         navigationItem.largeTitleDisplayMode = .always
         navigationController?.navigationBar.prefersLargeTitles = true
-        tableView.rowHeight = 52
-        tableView.separatorInset = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 62)
+        // Title + explanation under every row, so rows size themselves.
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 64
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close, target: self, action: #selector(closeSettings))
         tableView.sectionFooterHeight = UITableView.automaticDimension
         tableView.estimatedSectionFooterHeight = 44
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(languageChanged),
+            name: .rafGramSettingsLanguageChanged, object: nil)
+        applyLanguage()
     }
+
+    @objc private func languageChanged() { applyLanguage() }
 
     private var searchInstalled = false
     public override func viewDidAppear(_ animated: Bool) {
@@ -67,7 +181,9 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         let search = UISearchController(searchResultsController: nil)
         search.searchResultsUpdater = self
         search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = "بحث"
+        search.searchBar.placeholder = t("بحث", "Search")
+        search.searchBar.semanticContentAttribute =
+            lang == .ar ? .forceRightToLeft : .forceLeftToRight
         navigationItem.searchController = search
         definesPresentationContext = true
     }
@@ -79,6 +195,8 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             navigationController?.popViewController(animated: true)
         }
     }
+
+    // MARK: - Icons: one coloured tile per row, never per section
 
     /// Telegram-style coloured rounded-square icon tile.
     private func icon(_ symbol: String, _ color: UIColor) -> UIImage? {
@@ -96,48 +214,115 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         }
     }
 
-    private func sectionIcon(_ section: Int) -> UIImage? {
-        switch section {
-        case 0: return icon("antenna.radiowaves.left.and.right", .systemGreen)
-        case 1: return icon("eye.slash.fill", .systemPurple)
-        case 2: return icon("clock.arrow.circlepath", .systemOrange)
-        case 3: return icon("tray.and.arrow.down.fill", .systemBlue)
-        case 4: return icon("lock.shield.fill", .systemIndigo)
-        case 5: return icon("wrench.and.screwdriver.fill", .systemTeal)
-        case 6: return icon("slider.horizontal.3", .systemPink)
-        case 7: return icon("textformat", .systemBrown)
-        case 8: return icon("network", .systemCyan)
-        case 9: return icon("photo.fill", .systemMint)
-        default: return icon("lock.doc.fill", .systemGray)
+    private func featureIcon(_ feature: RafGramFeature) -> UIImage? {
+        switch feature {
+        case .proxyWatchdog: return icon("antenna.radiowaves.left.and.right", .systemGreen)
+        case .ghostRead: return icon("eye.slash.fill", .systemPurple)
+        case .ghostTyping: return icon("keyboard.fill", .systemIndigo)
+        case .ghostOnline: return icon("wifi.slash", .systemBlue)
+        case .ghostStories: return icon("video.slash.fill", .systemPink)
+        case .keepDeleted: return icon("clock.arrow.circlepath", .systemOrange)
+        case .keepEdited: return icon("pencil.line", .systemTeal)
+        case .saveViewOnce: return icon("timer", .systemPink)
+        case .saveRestricted: return icon("lock.doc.fill", .systemBrown)
+        case .hideSponsored: return icon("speaker.slash.fill", .systemRed)
+        case .hideStories: return icon("photo.stack.fill", .systemMint)
+        case .hiddenChats: return icon("archivebox.fill", .systemGray)
+        case .chatLock: return icon("lock.fill", .systemIndigo)
+        case .templates: return icon("doc.on.doc.fill", .systemBlue)
+        case .reminders: return icon("bell.fill", .systemOrange)
+        case .downloadManager: return icon("arrow.down.circle.fill", .systemGreen)
+        case .superSearch: return icon("magnifyingglass", .systemTeal)
+        case .translation: return icon("bubble.left.and.bubble.right.fill", .systemPurple)
+        case .unlimitedAccounts: return icon("person.2.fill", .systemCyan)
+        case .callConfirmation: return icon("phone.fill", .systemGreen)
+        default: return icon("slider.horizontal.3", .systemGray)
         }
     }
 
-    public override func numberOfSections(in tableView: UITableView) -> Int { isSearching ? 1 : sections.count + 1 }
+    private func rowIcon(_ row: Row) -> UIImage? {
+        switch row {
+        case .feature(let feature): return featureIcon(feature)
+        case .nav(.diagnostics): return icon("waveform.path.ecg", .systemGreen)
+        case .nav(.proxies): return icon("network", .systemCyan)
+        case .nav(.font): return icon("textformat", .systemBrown)
+        case .nav(.wallpaper): return icon("photo.fill", .systemMint)
+        case .nav(.saved): return icon("tray.full.fill", .systemOrange)
+        case .nav(.hiddenLocked): return icon("lock.shield.fill", .systemIndigo)
+        case .language(.ar): return icon("globe", .systemGreen)
+        case .language(.en): return icon("globe", .systemBlue)
+        case .wipeVault: return icon("trash.fill", .systemRed)
+        }
+    }
+
+    // MARK: - Row text
+
+    private func navText(_ nav: Nav) -> (titleAr: String, detailAr: String, titleEn: String, detailEn: String) {
+        switch nav {
+        case .diagnostics:
+            return ("التشخيص", "حالة الاتصال بنظرة واحدة",
+                    "Diagnostics", "Connection status at a glance")
+        case .proxies:
+            return ("البروكسيات", RafGramProxyPool.shared.statusAr,
+                    "Proxies", "Your imported proxies")
+        case .font:
+            let bold = RafGramStore.shared.fontPrefs.alwaysBold
+            return ("الخط", bold ? "عريض دائماً" : "الوزن والحجم والخط العربي والتباعد",
+                    "Font", bold ? "Always bold" : "Weight, size, Arabic font and spacing")
+        case .wallpaper:
+            return ("الخلفية", "خلفية المحادثات",
+                    "Wallpaper", "Chat background")
+        case .saved:
+            let count = RafGramStore.shared.entryCount()
+            return ("المحفوظ", RafGramArabicPlurals.items(count),
+                    "Saved", count == 1 ? "1 item" : "\(count) items")
+        case .hiddenLocked:
+            return ("المخفية والمقفلة", "محادثاتك المخفية والمقفلة بمكان واحد",
+                    "Hidden & locked", "Your hidden and locked chats in one place")
+        }
+    }
+
+    private func row(at indexPath: IndexPath) -> Row? {
+        if isSearching {
+            let results = searchResults
+            return results.indices.contains(indexPath.row) ? results[indexPath.row] : nil
+        }
+        guard Self.sections.indices.contains(indexPath.section) else { return nil }
+        let rows = Self.sections[indexPath.section].rows
+        return rows.indices.contains(indexPath.row) ? rows[indexPath.row] : nil
+    }
+
+    // MARK: - Table
+
+    public override func numberOfSections(in tableView: UITableView) -> Int {
+        isSearching ? 1 : Self.sections.count
+    }
 
     public override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        if isSearching { return "نتائج البحث" }
-        return section < sections.count ? sections[section].title : "الخزنة"
+        if isSearching { return t("نتائج البحث", "Search results") }
+        guard Self.sections.indices.contains(section) else { return nil }
+        let item = Self.sections[section]
+        return lang == .ar ? item.titleAr : item.titleEn
     }
 
     public override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        switch section {
-        case 1: return "مطفأ افتراضياً ويخالف شروط تيليغرام. جرّبه بحساب ثانوي أولاً."
-        case sections.count: return "على جهازك فقط. المحادثات السرية لا تُحفظ."
-        default: return nil
-        }
+        guard !isSearching, Self.sections.indices.contains(section) else { return nil }
+        let item = Self.sections[section]
+        return lang == .ar ? item.footerAr : item.footerEn
     }
 
     public override func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
         guard let text = self.tableView(tableView, titleForFooterInSection: section) else { return nil }
+        let attribute: UISemanticContentAttribute = lang == .ar ? .forceRightToLeft : .forceLeftToRight
         let label = UILabel()
         label.text = text
         label.font = .preferredFont(forTextStyle: .footnote)
         label.textColor = .secondaryLabel
         label.numberOfLines = 0
-        label.semanticContentAttribute = .forceRightToLeft
-        label.textAlignment = .right
+        label.semanticContentAttribute = attribute
+        label.textAlignment = lang == .ar ? .right : .left
         let container = UIView()
-        container.semanticContentAttribute = .forceRightToLeft
+        container.semanticContentAttribute = attribute
         label.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(label)
         NSLayoutConstraint.activate([
@@ -150,118 +335,80 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
     }
 
     public override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if isSearching { return max(filteredFeatures.count, 1) }
-        guard section < sections.count else { return 3 }
-        if section == 0 { return sections[section].features.count + 1 }
-        return sections[section].features.isEmpty ? 1 : sections[section].features.count
+        if isSearching { return max(searchResults.count, 1) }
+        guard Self.sections.indices.contains(section) else { return 0 }
+        return Self.sections[section].rows.count
     }
 
     public override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        if isSearching {
-            let cell = tableView.dequeueReusableCell(withIdentifier: "feature", for: indexPath)
-            var content = cell.defaultContentConfiguration()
-            if filteredFeatures.isEmpty {
-                content.text = "لا نتائج"
-                content.secondaryText = "جرّب كلمة ثانية"
-                cell.accessoryView = nil
-            } else {
-                guard filteredFeatures.indices.contains(indexPath.row) else { cell.contentConfiguration = content; return cell }
-                let feature = filteredFeatures[indexPath.row]
-                content.text = feature.titleAr
-                let toggle = UISwitch()
-                toggle.isOn = RafGramStore.shared.isOn(feature)
-                toggle.accessibilityIdentifier = feature.rawValue
-            toggle.accessibilityLabel = feature.titleAr
-            toggle.accessibilityHint = feature.detailAr
-            toggle.accessibilityValue = toggle.isOn ? "مفعّل" : "مطفي"
-                toggle.accessibilityLabel = feature.titleAr
-                toggle.accessibilityHint = feature.detailAr
-                toggle.accessibilityValue = toggle.isOn ? "مفعّل" : "مطفي"
-                toggle.addTarget(self, action: #selector(toggled(_:)), for: .valueChanged)
-                cell.accessoryView = toggle
-            }
+        let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+        var content = cell.defaultContentConfiguration()
+        content.imageProperties.maximumSize = CGSize(width: 30, height: 30)
+        content.textProperties.numberOfLines = 1
+        content.secondaryTextProperties.numberOfLines = 2
+        content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote)
+        content.secondaryTextProperties.color = .secondaryLabel
+        cell.accessoryView = nil
+        cell.accessoryType = .none
+        cell.selectionStyle = .default
+
+        guard let row = row(at: indexPath) else {
+            // Empty search state (or a stale index): calm, never a crash.
+            content.text = t("لا نتائج", "No results")
+            content.secondaryText = t("جرّب كلمة ثانية", "Try another word")
             cell.contentConfiguration = content
             cell.selectionStyle = .none
             return cell
         }
-        if indexPath.section == 0 && indexPath.row == sections[0].features.count {
-            let cell = tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath)
-            var content = cell.defaultContentConfiguration()
-            content.image = icon("waveform.path.ecg", .systemGreen)
-            content.text = "التشخيص"
-            cell.contentConfiguration = content
-            cell.accessoryView = nil
-            cell.accessoryType = .disclosureIndicator
-            cell.selectionStyle = .default
-            return cell
-        }
-        if indexPath.section < sections.count && sections[indexPath.section].features.isEmpty {
-            let cell = tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath)
-            var content = cell.defaultContentConfiguration()
-            content.image = sectionIcon(indexPath.section)
-            switch sections[indexPath.section].title {
-            case "المظهر":
-                let prefs = RafGramStore.shared.fontPrefs
-                content.text = "الخط"
-                content.secondaryText = prefs.alwaysBold ? "عريض دائماً" : "الوزن والحجم والخط العربي والتباعد"
-            case "البروكسيات":
-                content.text = "البروكسيات"
-                content.secondaryText = RafGramProxyPool.shared.statusAr
-            default:
-                content.text = "الخلفية"
-                content.secondaryText = nil
-            }
-            cell.contentConfiguration = content
-            cell.accessoryType = .disclosureIndicator
-            return cell
-        }
-        if indexPath.section < sections.count {
-            guard sections[indexPath.section].features.indices.contains(indexPath.row) else { return tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath) }
-            let feature = sections[indexPath.section].features[indexPath.row]
-            let cell = tableView.dequeueReusableCell(withIdentifier: "feature", for: indexPath)
-            var content = cell.defaultContentConfiguration()
-            content.image = sectionIcon(indexPath.section)
-            content.text = feature.titleAr
-            cell.contentConfiguration = content
+        content.image = rowIcon(row)
+
+        switch row {
+        case .feature(let feature):
+            content.text = feature.title(lang)
+            content.secondaryText = feature.detail(lang)
             let toggle = UISwitch()
             toggle.isOn = RafGramStore.shared.isOn(feature)
             toggle.accessibilityIdentifier = feature.rawValue
-            toggle.accessibilityLabel = feature.titleAr
-            toggle.accessibilityHint = feature.detailAr
-            toggle.accessibilityValue = toggle.isOn ? "مفعّل" : "مطفي"
+            toggle.accessibilityLabel = feature.title(lang)
+            toggle.accessibilityHint = feature.detail(lang)
+            toggle.accessibilityValue = toggle.isOn ? t("مفعّل", "On") : t("مطفي", "Off")
             toggle.addTarget(self, action: #selector(toggled(_:)), for: .valueChanged)
             cell.accessoryView = toggle
             cell.selectionStyle = .none
-            return cell
-        }
-        let cell = tableView.dequeueReusableCell(withIdentifier: "action", for: indexPath)
-        var content = cell.defaultContentConfiguration()
-        content.image = sectionIcon(sections.count)
-        if indexPath.row == 0 {
-            content.text = "المخفية والمقفلة"
+        case .nav(let nav):
+            let text = navText(nav)
+            content.text = lang == .ar ? text.titleAr : text.titleEn
+            content.secondaryText = lang == .ar ? text.detailAr : text.detailEn
             cell.accessoryType = .disclosureIndicator
-        } else if indexPath.row == 1 {
-            content.text = "المحفوظ"
-            content.secondaryText = RafGramArabicPlurals.items(RafGramStore.shared.entryCount())
-            cell.accessoryType = .disclosureIndicator
-        } else {
-            content.text = "مسح الخزنة"
+        case .language(let choice):
+            // Each language names itself; the explanation follows the UI.
+            content.text = choice == .ar ? "العربية" : "English"
+            content.secondaryText = choice == .ar
+                ? t("واجهة إعدادات RafGram بالعربية", "RafGram settings in Arabic")
+                : t("واجهة إعدادات RafGram بالإنجليزية", "RafGram settings in English")
+            cell.accessoryType = choice == lang ? .checkmark : .none
+        case .wipeVault:
+            content.text = t("مسح الخزنة", "Clear vault")
             content.textProperties.color = .systemRed
-            cell.accessoryType = .none
+            content.secondaryText = t("حذف كل المحذوف والمعدّل المحفوظ نهائياً",
+                                      "Delete all saved deleted and edited messages for good")
         }
         cell.contentConfiguration = content
         return cell
     }
 
+    // MARK: - Actions
+
     @objc private func toggled(_ sender: UISwitch) {
         guard let feature = RafGramFeature(rawValue: sender.accessibilityIdentifier ?? "") else { return }
         if sender.isOn && feature.isRisky {
             let alert = UIAlertController(
-                title: feature.titleAr,
-                message: "هذه الميزة تخالف شروط واجهة تيليغرام وقد تعرّض وصول التطبيق للإيقاف. تبقى مطفية إلا إذا أكّدت.",
+                title: feature.title(lang),
+                message: t("هذه الميزة تخالف شروط واجهة تيليغرام وقد تعرّض وصول التطبيق للإيقاف. تبقى مطفية إلا إذا أكّدت.",
+                           "This feature breaks Telegram's interface terms and could get the app's access suspended. It stays off unless you confirm."),
                 preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "إلغاء", style: .cancel) { _ in sender.isOn = false })
-            alert.addAction(UIAlertAction(title: "تفعيل", style: .destructive) { _ in
+            alert.addAction(UIAlertAction(title: t("إلغاء", "Cancel"), style: .cancel) { _ in sender.isOn = false })
+            alert.addAction(UIAlertAction(title: t("تفعيل", "Enable"), style: .destructive) { _ in
                 RafGramStore.shared.set(feature, on: true)
             })
             present(alert, animated: true)
@@ -272,37 +419,60 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
 
     public override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if indexPath.section == 0 && indexPath.row == sections[0].features.count {
-            navigationController?.pushViewController(RafGramConnectionDiagnosticsViewController(), animated: true)
+        guard let row = row(at: indexPath) else { return }
+        switch row {
+        case .feature:
             return
-        }
-        if indexPath.section < sections.count && sections[indexPath.section].features.isEmpty {
+        case .nav(let nav):
             let vc: UIViewController
-            switch sections[indexPath.section].title {
-            case "الخط": vc = RafGramFontViewController()
-            case "البروكسيات": vc = RafGramProxyPoolViewController()
-            default: vc = RafGramWallpaperViewController()
+            switch nav {
+            case .diagnostics: vc = RafGramConnectionDiagnosticsViewController()
+            case .proxies: vc = RafGramProxyPoolViewController()
+            case .font: vc = RafGramFontViewController()
+            case .wallpaper: vc = RafGramWallpaperViewController()
+            case .saved: vc = RafGramArchiveViewController()
+            case .hiddenLocked:
+                vc = RafGramWave2PrivacyViewController(
+                    accountPeerId: Int64(RafGramStore.shared.accountKey) ?? 0, nameResolver: nil)
             }
             navigationController?.pushViewController(vc, animated: true)
-            return
-        }
-        guard indexPath.section == sections.count else { return }
-        if indexPath.row == 0 {
-            navigationController?.pushViewController(
-                RafGramWave2PrivacyViewController(accountPeerId: Int64(RafGramStore.shared.accountKey) ?? 0, nameResolver: nil),
-                animated: true)
-        } else if indexPath.row == 1 {
-            navigationController?.pushViewController(RafGramArchiveViewController(), animated: true)
-        } else {
-            let alert = UIAlertController(title: "مسح الخزنة؟",
-                                          message: "ينمسح كل المحذوف والمعدّل المحفوظ لهذا الحساب نهائياً.",
-                                          preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "إلغاء", style: .cancel))
-            alert.addAction(UIAlertAction(title: "مسح", style: .destructive) { _ in
+        case .language(let choice):
+            guard choice != lang else { return }
+            // Saving posts the change; applyLanguage also runs directly
+            // so the flip is instant even if the observer is not ready.
+            RafGramStore.shared.settingsLanguage = choice
+            applyLanguage()
+        case .wipeVault:
+            let alert = UIAlertController(
+                title: t("مسح الخزنة؟", "Clear the vault?"),
+                message: t("ينمسح كل المحذوف والمعدّل المحفوظ لهذا الحساب نهائياً.",
+                           "All saved deleted and edited messages for this account are deleted for good."),
+                preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: t("إلغاء", "Cancel"), style: .cancel))
+            alert.addAction(UIAlertAction(title: t("مسح", "Clear"), style: .destructive) { _ in
                 RafGramStore.shared.wipeArchive()
                 tableView.reloadData()
             })
             present(alert, animated: true)
+        }
+    }
+
+    /// Long press a row to copy its settings link, like Novagram:
+    /// rafgram://settings/<feature>
+    public override func tableView(_ tableView: UITableView,
+                                   contextMenuConfigurationForRowAt indexPath: IndexPath,
+                                   point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let link = row(at: indexPath)?.settingsLink else { return nil }
+        let title = t("نسخ رابط الإعدادات", "Copy settings link")
+        let copied = t("نُسخ الرابط", "Link copied")
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            UIMenu(children: [
+                UIAction(title: title, image: UIImage(systemName: "link")) { _ in
+                    UIPasteboard.general.string = link
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    UIAccessibility.post(notification: .announcement, argument: copied)
+                },
+            ])
         }
     }
 }

@@ -6,6 +6,13 @@ import Foundation
 import CryptoKit
 import Security
 
+/// Language of the RafGram Settings screen itself (not Telegram's).
+/// Arabic is the default; English flips that screen to LTR.
+public enum RafGramSettingsLanguage: String, CaseIterable {
+    case ar, en
+    public var isRightToLeft: Bool { self == .ar }
+}
+
 public enum RafGramFeature: String, CaseIterable {
     case ghostRead, ghostTyping, ghostOnline, ghostStories
     case keepDeleted, keepEdited, saveViewOnce, saveRestricted
@@ -166,6 +173,70 @@ public enum RafGramFeature: String, CaseIterable {
         }
     }
 
+    /// English title for the Settings language switch. Wired features
+    /// are translated; anything not yet wired falls back to Arabic so
+    /// a future switch never shows an empty or invented label.
+    public var titleEn: String {
+        switch self {
+        case .ghostRead: return "Hide read receipts"
+        case .ghostTyping: return "Hide typing"
+        case .ghostOnline: return "Hide online status"
+        case .ghostStories: return "Stories without views"
+        case .keepDeleted: return "Deleted messages"
+        case .keepEdited: return "Edited messages"
+        case .saveViewOnce: return "View-once media"
+        case .saveRestricted: return "Restricted content"
+        case .proxyWatchdog: return "Direct connection first"
+        case .hideSponsored: return "Hide ads"
+        case .hideStories: return "Hide stories"
+        case .hiddenChats: return "Hidden chats"
+        case .chatLock: return "Chat lock"
+        case .templates: return "Templates"
+        case .reminders: return "Reminders"
+        case .downloadManager: return "Downloads"
+        case .superSearch: return "Search"
+        case .translation: return "Translation"
+        case .unlimitedAccounts: return "Unlimited accounts"
+        case .callConfirmation: return "Call confirmation"
+        default: return titleAr
+        }
+    }
+
+    /// English explanation shown under the row; Arabic fallback as above.
+    public var detailEn: String {
+        switch self {
+        case .ghostRead: return "The other side gets no read confirmation"
+        case .ghostTyping: return "No “typing…” status is shown"
+        case .ghostOnline: return "Last seen stays hidden as much as possible"
+        case .ghostStories: return "Watch stories without registering a view"
+        case .keepDeleted: return "Deleted messages stay visible in place for you"
+        case .keepEdited: return "See the text before and after editing"
+        case .saveViewOnce: return "View-once media is saved to your vault"
+        case .saveRestricted: return "Save and forward restricted content"
+        case .proxyWatchdog: return "Fixes getting stuck on “Updating” automatically"
+        case .hideSponsored: return "Hide sponsored messages in channels"
+        case .hideStories: return "Hide the stories strip from the chat list"
+        case .hiddenChats: return "Hide chats behind your device lock"
+        case .chatLock: return "Biometrics or passcode before opening a chat"
+        case .templates: return "Ready texts you send with one tap"
+        case .reminders: return "Get reminded about any message on time"
+        case .downloadManager: return "Download queue with speed and network limits"
+        case .superSearch: return "Search your chats and on-device archive"
+        case .translation: return "Translate messages without leaving the chat"
+        case .unlimitedAccounts: return "Go beyond the usual account limit"
+        case .callConfirmation: return "Ask before starting any call"
+        default: return detailAr
+        }
+    }
+
+    public func title(_ language: RafGramSettingsLanguage) -> String {
+        language == .ar ? titleAr : titleEn
+    }
+
+    public func detail(_ language: RafGramSettingsLanguage) -> String {
+        language == .ar ? detailAr : detailEn
+    }
+
     /// Only features with a real hook/effect may appear as switches.
     /// Registry-only engines and roadmap items stay hidden until wired
     /// and device-proven; a dead switch destroys trust.
@@ -240,6 +311,22 @@ public final class RafGramStore {
     public func set(_ feature: RafGramFeature, on: Bool) {
         lock.lock(); defaults.set(on, forKey: key(feature, accountKey: accountKey)); lock.unlock()
         RafGramNotify.post(.rafGramFlagsChanged)
+    }
+
+    /// Settings-screen language, global across accounts (it is a
+    /// display choice, not per-account data). Defaults to Arabic.
+    public var settingsLanguage: RafGramSettingsLanguage {
+        get {
+            lock.lock(); defer { lock.unlock() }
+            return RafGramSettingsLanguage(
+                rawValue: defaults.string(forKey: "rafgram.settingsLanguage") ?? "") ?? .ar
+        }
+        set {
+            lock.lock()
+            defaults.set(newValue.rawValue, forKey: "rafgram.settingsLanguage")
+            lock.unlock()
+            RafGramNotify.post(.rafGramSettingsLanguageChanged)
+        }
     }
 
     // MARK: - Encrypted archive vault (deleted / edited / view-once)
@@ -458,6 +545,7 @@ public final class RafGramStore {
 public extension Notification.Name {
     static let rafGramFlagsChanged = Notification.Name("rafgram.flagsChanged")
     static let rafGramAccountChanged = Notification.Name("rafgram.accountChanged")
+    static let rafGramSettingsLanguageChanged = Notification.Name("rafgram.settingsLanguageChanged")
 }
 
 // MARK: - Font control (always-bold, weight, size, Arabic font, line spacing)
