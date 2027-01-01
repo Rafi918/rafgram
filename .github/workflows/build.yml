@@ -11,6 +11,14 @@ on:
         description: Publish a GitHub Release with the IPA and SHA-256
         type: boolean
         default: false
+      upstream_tag:
+        description: Candidate upstream tag (empty = pinned stable)
+        type: string
+        default: ""
+      upstream_commit:
+        description: Candidate upstream commit (required with upstream_tag)
+        type: string
+        default: ""
   push:
     tags:
       - "v*"
@@ -39,6 +47,25 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: overlay
+
+      - name: Resolve upstream (pinned stable or candidate)
+        env:
+          CANDIDATE_TAG: ${{ inputs.upstream_tag }}
+          CANDIDATE_COMMIT: ${{ inputs.upstream_commit }}
+        run: |
+          if [ -n "$CANDIDATE_TAG" ] || [ -n "$CANDIDATE_COMMIT" ]; then
+            if [ -z "$CANDIDATE_TAG" ] || [ -z "$CANDIDATE_COMMIT" ]; then
+              echo "::error::Candidate builds need BOTH upstream_tag and upstream_commit."
+              exit 1
+            fi
+            echo "Candidate build: $CANDIDATE_TAG ($CANDIDATE_COMMIT); pin unchanged."
+            echo "UPSTREAM_TAG=$CANDIDATE_TAG" >> "$GITHUB_ENV"
+            echo "UPSTREAM_COMMIT=$CANDIDATE_COMMIT" >> "$GITHUB_ENV"
+            echo "RAFGRAM_CANDIDATE=true" >> "$GITHUB_ENV"
+          else
+            echo "Stable build on pinned $UPSTREAM_TAG ($UPSTREAM_COMMIT)."
+            echo "RAFGRAM_CANDIDATE=false" >> "$GITHUB_ENV"
+          fi
 
       - name: Verify API secrets exist (values never printed)
         env:
@@ -186,7 +213,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/') || inputs.publish_release
+        if: env.RAFGRAM_CANDIDATE != 'true' && (startsWith(github.ref, 'refs/tags/') || inputs.publish_release)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
