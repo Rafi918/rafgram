@@ -1,0 +1,143 @@
+---
+format_version: '13'
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+project_type: ios
+
+# RafGram native Bitrise CI fallback (overlay design).
+# Preferred route is Bitrise Build Hub running .github/workflows/build-hub.yml,
+# which keeps TG_API_ID/TG_API_HASH in GitHub Secrets. Use this file only if
+# Build Hub is unavailable; then the same two values must be added as Bitrise
+# Secrets (never committed). See docs/BITRISE_AR.md.
+
+app:
+  envs:
+    - PYTHONUNBUFFERED: '1'
+    - RAFGRAM_BUNDLE_ID: me.devrafi.rafgram
+    - RAFGRAM_TEAM_ID: RAFGRAM001
+    - UPSTREAM_REPO: https://github.com/TelegramMessenger/Telegram-iOS.git
+    - UPSTREAM_TAG: release-13.5
+    - UPSTREAM_COMMIT: 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
+
+trigger_map:
+  - push_branch: main
+    workflow: rafgram
+  - tag: 'v*'
+    workflow: rafgram
+
+workflows:
+  rafgram:
+    meta:
+      bitrise.io:
+        stack: osx-xcode-edge
+    steps:
+      - activate-ssh-key@4: {}
+      - git-clone@8: {}
+      - script@1:
+          title: Verify API secrets exist (values never printed)
+          inputs:
+            - content: |-
+                #!/usr/bin/env bash
+                set -euo pipefail
+                missing=0
+                if [ -z "${TG_API_ID:-}" ]; then echo "TG_API_ID secret is missing. See docs/BITRISE_AR.md"; missing=1; fi
+                if [ -z "${TG_API_HASH:-}" ]; then echo "TG_API_HASH secret is missing. See docs/BITRISE_AR.md"; missing=1; fi
+                exit $missing
+      - script@1:
+          title: Clone pinned upstream Telegram-iOS and apply overlay
+          inputs:
+            - content: |-
+                #!/usr/bin/env bash
+                set -euo pipefail
+                cd "$BITRISE_SOURCE_DIR/.."
+                rm -rf upstream
+                git clone --depth 1 --branch "$UPSTREAM_TAG" "$UPSTREAM_REPO" upstream
+                cd upstream
+                HEAD_COMMIT="$(git rev-parse HEAD)"
+                echo "upstream HEAD: $HEAD_COMMIT"
+                if [ "$HEAD_COMMIT" != "$UPSTREAM_COMMIT" ]; then
+                  echo "Upstream $UPSTREAM_TAG moved: expected $UPSTREAM_COMMIT, got $HEAD_COMMIT"
+                  exit 1
+                fi
+                git submodule update --init --recursive --depth 1
+                test -f build-system/Make/Make.py
+                mkdir -p build-system/rafgram RafGramKit
+                cp -R "$BITRISE_SOURCE_DIR/build-system/rafgram/." build-system/rafgram/
+                cp -R "$BITRISE_SOURCE_DIR/RafGramKit/." RafGramKit/
+                shopt -s nullglob
+                patches=("$BITRISE_SOURCE_DIR"/patches/*.patch)
+                if [ "${#patches[@]}" -eq 0 ]; then
+                  echo "No .patch files yet; building clean upstream with RafGram identity."
+                else
+                  for p in "${patches[@]}"; do
+                    echo "Applying $p"
+                    git apply --check "$p"
+                    git apply "$p"
+                  done
+                fi
+                git status --porcelain | head -50
+      - script@1:
+          title: Select newest Xcode
+          inputs:
+            - content: |-
+                #!/usr/bin/env bash
+                set -euo pipefail
+                ls /Applications | grep -i xcode || true
+                XCODE_APP="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+                echo "Using $XCODE_APP"
+                xcode-select -s "$XCODE_APP" 2>/dev/null || sudo xcode-select -s "$XCODE_APP" 2>/dev/null || true
+                xcodebuild -version
+      - script@1:
+          title: Generate codesigning, write configuration and build IPA
+          inputs:
+            - content: |-
+                #!/usr/bin/env bash
+                set -euo pipefail
+                cd "$BITRISE_SOURCE_DIR/../upstream"
+                WORK_TMP="${TMPDIR:-/tmp}/rafgram-bitrise"
+                mkdir -p "$WORK_TMP/artifacts"
+                python3 build-system/rafgram/generate_codesigning.py \
+                  --out "$WORK_TMP/rafgram-codesigning" \
+                  --bundle "$RAFGRAM_BUNDLE_ID" \
+                  --team "$RAFGRAM_TEAM_ID"
+                python3 - "$WORK_TMP" <<'EOF'
+                import json, os, re, sys
+                sys.path.insert(0, "build-system/Make")
+                from GenerateProfiles import setup_temp_keychain
+                work = sys.argv[1]
+                src = open("build-system/Make/GenerateProfiles.py").read()
+                pw = re.search(r"""p12_password\s*=\s*['\"]([^'\"]*)['\"]""", src).group(1)
+                p12 = os.path.join(work, "rafgram-codesigning", "certs", "SelfSigned.p12")
+                print("keychain ready:", setup_temp_keychain(p12, pw))
+                cfg = {
+                    "bundle_id": os.environ["RAFGRAM_BUNDLE_ID"],
+                    "api_id": os.environ["TG_API_ID"],
+                    "api_hash": os.environ["TG_API_HASH"],
+                    "team_id": os.environ["RAFGRAM_TEAM_ID"],
+                    "is_internal_build": "true",
+                    "is_appstore_build": "false",
+                    "appstore_id": "0",
+                    "app_specific_url_scheme": "rafgram",
+                    "premium_iap_product_id": "",
+                    "enable_siri": False,
+                    "enable_icloud": False,
+                }
+                with open(os.path.join(work, "configuration.json"), "w") as f:
+                    json.dump(cfg, f, indent=2)
+                print("configuration written (values not printed)")
+                EOF
+                python3 build-system/Make/Make.py \
+                  --cacheDir="$HOME/telegram-bazel-cache" \
+                  --overrideXcodeVersion \
+                  build \
+                  --configurationPath="$WORK_TMP/configuration.json" \
+                  --codesigningInformationPath="$WORK_TMP/rafgram-codesigning" \
+                  --buildNumber="${BITRISE_BUILD_NUMBER:-1}" \
+                  --configuration=release_arm64 \
+                  --outputBuildArtifactsPath="$WORK_TMP/artifacts"
+                IPA="$(ls "$WORK_TMP"/artifacts/*.ipa | head -1)"
+                mkdir -p "$BITRISE_DEPLOY_DIR"
+                cp "$IPA" "$BITRISE_DEPLOY_DIR/RafGram.ipa"
+                cd "$BITRISE_DEPLOY_DIR"
+                shasum -a 256 RafGram.ipa | tee RafGram.ipa.sha256
+                ls -la
+      - deploy-to-bitrise-io@2: {}
