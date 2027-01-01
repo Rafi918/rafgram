@@ -1,0 +1,64 @@
+name: Upstream watch (Telegram-iOS)
+
+# Daily check for a newer Telegram-iOS release tag than the RafGram pin.
+# On a new tag: open/update a candidate Issue and dispatch a candidate
+# build (artifact only, never a Release). The pin in UPSTREAM.md only
+# moves after a green candidate build + checklist + secondary-account
+# test. See docs/UPSTREAM_UPDATES_AR.md.
+
+on:
+  schedule:
+    - cron: "17 6 * * *" # daily 06:17 UTC = 09:17 Baghdad
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  actions: write
+
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream tags against the pin
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/check_upstream.py --report candidate-report.md
+
+      - name: No update
+        if: steps.check.outputs.has_update != 'true'
+        run: echo "Pinned ${{ steps.check.outputs.pinned_tag }} is still the latest upstream release."
+
+      - name: Open or update candidate Issue
+        if: steps.check.outputs.has_update == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.latest_tag }}
+        run: |
+          TITLE="Upstream candidate: $TAG"
+          EXISTING="$(gh issue list --state open --search "in:title $TITLE" --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body-file candidate-report.md
+            echo "Updated issue #$EXISTING"
+          else
+            gh issue create --title "$TITLE" --body-file candidate-report.md
+          fi
+
+      - name: Dispatch candidate build (artifact only)
+        if: steps.check.outputs.has_update == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run build.yml \
+            -f publish_release=false \
+            -f upstream_tag="${{ steps.check.outputs.latest_tag }}" \
+            -f upstream_commit="${{ steps.check.outputs.latest_commit }}"
+          echo "Candidate build dispatched for ${{ steps.check.outputs.latest_tag }}; pin unchanged."
