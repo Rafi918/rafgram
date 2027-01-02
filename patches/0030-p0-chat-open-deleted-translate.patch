@@ -1,0 +1,424 @@
+--- a/submodules/TelegramCore/Sources/Utils/RafGramWave2Hooks.swift
++++ b/submodules/TelegramCore/Sources/Utils/RafGramWave2Hooks.swift
+@@ -198,13 +198,18 @@
+     /// when the message must really be deleted (feature off, secret chat,
+     /// own message, already marked, or not stored).
+     static func markDeletedInPlace(transaction: Transaction, id: MessageId,
+-                                   accountPeerId: PeerId, mediaBox: MediaBox) -> Bool {
+-        guard RafGramStore.shared.isOn(.keepDeleted, accountPeerId: accountPeerId.toInt64()),
+-              id.peerId.namespace != Namespaces.Peer.SecretChat,
+-              let message = transaction.getMessage(id),
+-              message.author?.id != accountPeerId,
+-              message.rafGramDeletedAt == nil
+-        else { return false }
++                                   accountPeerId: PeerId, mediaBox: MediaBox,
++                                   fromServerDeleteUpdate: Bool) -> Bool {
++        let message = transaction.getMessage(id)
++        let incomingFromOther = message.map { $0.author?.id != accountPeerId } ?? false
++        guard RafGramDeletedMark.shouldMark(
++            keepDeleted: RafGramStore.shared.isOn(.keepDeleted, accountPeerId: accountPeerId.toInt64()),
++            isSecretChat: id.peerId.namespace == Namespaces.Peer.SecretChat,
++            isCloudMessage: id.namespace == Namespaces.Message.Cloud,
++            isIncomingFromOther: incomingFromOther,
++            alreadyMarked: message?.rafGramDeletedAt != nil,
++            fromServerDeleteUpdate: fromServerDeleteUpdate
++        ), let message else { return false }
+ 
+         RafGramStore.shared.archive(.init(peerId: id.peerId.toInt64(), messageId: id.id,
+                                           kind: "deleted", text: message.text),
+@@ -230,6 +235,32 @@
+         return true
+     }
+ 
++    /// The server returned this message again (history fetch, validation,
++    /// or a fresh store). A live copy is not a deletion, so a stale
++    /// «محذوفة» mark is removed. Local validation used to keep the old
++    /// attributes, which left the badge on messages the server still had.
++    static func clearDeletedMarkIfServerReturned(transaction: Transaction, id: MessageId) {
++        guard let message = transaction.getMessage(id), message.rafGramDeletedAt != nil else { return }
++        guard RafGramDeletedMark.shouldClear(serverReturnedMessage: true, isMarked: true) else { return }
++        transaction.updateMessage(id, update: { currentMessage in
++            var storeForwardInfo: StoreMessageForwardInfo?
++            if let forwardInfo = currentMessage.forwardInfo {
++                storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
++            }
++            let attributes = currentMessage.attributes.filter { !($0 is RafGramDeletedMessageAttribute) }
++            return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
++        })
++    }
++
++    /// History validation and other local cleanups must not erase a
++    /// message that a real server delete already kept in place.
++    static func shouldPreserveKeptDeletion(transaction: Transaction, id: MessageId, accountPeerId: PeerId) -> Bool {
++        guard RafGramStore.shared.isOn(.keepDeleted, accountPeerId: accountPeerId.toInt64()) else { return false }
++        guard id.peerId.namespace != Namespaces.Peer.SecretChat else { return false }
++        guard id.namespace == Namespaces.Message.Cloud else { return false }
++        return transaction.getMessage(id)?.rafGramDeletedAt != nil
++    }
++
+     // MARK: - Proactive media retention (fetch -> encrypted vault)
+ 
+     private static let retainLock = NSLock()
+--- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
++++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
+@@ -135,6 +135,14 @@
+         }
+ 
+         let _ = transaction.addMessages(messages, location: location)
++        // A server copy means the message is still on the server. Drop a
++        // stale deleted mark left by a local removal or a validation pass
++        // that kept old attributes.
++        for message in messages {
++            if case let .Id(id) = message.id, id.namespace == Namespaces.Message.Cloud, id.peerId.namespace != Namespaces.Peer.SecretChat {
++                RafGramWave2Hooks.clearDeletedMarkIfServerReturned(transaction: transaction, id: id)
++            }
++        }
+         // RafGram Wave 2: proactive media retention into the encrypted
+         // vault (size policy in RafGramWave2Media). Fetch starts async.
+         if atTheTop && (!rafGramRetainKinds.isEmpty || RafGramStore.shared.isOn(.saveRestricted, accountPeerId: accountPeerId.toInt64())) {
+@@ -359,7 +367,7 @@
+         let attributedIds = transaction.messageIdsForGlobalIds(ids)
+         var keptIds: Set<MessageId> = []
+         if RafGramStore.shared.isOn(.keepDeleted, accountPeerId: accountPeerId.toInt64()) {
+-            for id in attributedIds where RafGramWave2Hooks.markDeletedInPlace(transaction: transaction, id: id, accountPeerId: accountPeerId, mediaBox: mediaBox) {
++            for id in attributedIds where RafGramWave2Hooks.markDeletedInPlace(transaction: transaction, id: id, accountPeerId: accountPeerId, mediaBox: mediaBox, fromServerDeleteUpdate: true) {
+                 keptIds.insert(id)
+             }
+         }
+@@ -410,7 +418,7 @@
+         var deleteIds = ids
+         if RafGramStore.shared.isOn(.keepDeleted, accountPeerId: accountPeerId.toInt64()) {
+             deleteIds = ids.filter {
+-                !RafGramWave2Hooks.markDeletedInPlace(transaction: transaction, id: $0, accountPeerId: accountPeerId, mediaBox: mediaBox)
++                !RafGramWave2Hooks.markDeletedInPlace(transaction: transaction, id: $0, accountPeerId: accountPeerId, mediaBox: mediaBox, fromServerDeleteUpdate: true)
+             }
+         }
+         if !deleteIds.isEmpty {
+--- a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
++++ b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
+@@ -988,6 +988,8 @@
+                                                 storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
+                                             }
+                                             var attributes = currentMessage.attributes
++                                            // Server returned this message: it was not deleted.
++                                            attributes.removeAll(where: { $0 is RafGramDeletedMessageAttribute })
+                                             if let channelPts = channelPts {
+                                                 for i in (0 ..< attributes.count).reversed() {
+                                                     if let _ = attributes[i] as? ChannelMessageStateVersionAttribute {
+@@ -1044,6 +1046,8 @@
+                                         }
+                                         return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: updatedTags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                                     })
++                                } else if RafGramWave2Hooks.shouldPreserveKeptDeletion(transaction: transaction, id: id, accountPeerId: accountPeerId) {
++                                    // Kept by a real server delete. Local validation must not erase it.
+                                 } else {
+                                     _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+                                     Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")
+@@ -1223,6 +1227,7 @@
+                                             storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
+                                         }
+                                         var attributes = currentMessage.attributes
++                                        attributes.removeAll(where: { $0 is RafGramDeletedMessageAttribute })
+                                         if let channelPts = channelPts {
+                                             for i in (0 ..< attributes.count).reversed() {
+                                                 if let _ = attributes[i] as? ChannelMessageStateVersionAttribute {
+@@ -1249,6 +1254,9 @@
+                 
+                     for id in removedMessageIds {
+                         if !validMessageIds.contains(id) {
++                            if RafGramWave2Hooks.shouldPreserveKeptDeletion(transaction: transaction, id: id, accountPeerId: accountPeerId) {
++                                continue
++                            }
+                             _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+                             Logger.shared.log("HistoryValidation", "deleting thread message \(id) in \(id.peerId)")
+                         }
+@@ -1464,6 +1472,7 @@
+                 storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
+             }
+             var attributes = currentMessage.attributes
++            attributes.removeAll(where: { $0 is RafGramDeletedMessageAttribute })
+             if let channelPts {
+                 attributes.removeAll(where: { $0 is ChannelMessageStateVersionAttribute })
+                 attributes.append(ChannelMessageStateVersionAttribute(pts: channelPts))
+@@ -1482,6 +1491,8 @@
+             storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
+         }
+         var attributes = currentMessage.attributes
++        // A stamp means the server still has this message.
++        attributes.removeAll(where: { $0 is RafGramDeletedMessageAttribute })
+         attributes.removeAll(where: { $0 is ChannelMessageStateVersionAttribute })
+         attributes.append(ChannelMessageStateVersionAttribute(pts: pts))
+         var tags = currentMessage.tags
+@@ -1664,6 +1675,7 @@
+     func syncCoreHistoryValidationCommit(_ host: SyncCoreHost, token: SyncCoreToken, box: SyncCoreHistoryValidationBox) {
+         let queue = self.queue
+         let postbox = self.postbox
++        let accountPeerId = self.accountPeerId
+         let resets = self.chatListResetEpoch
+         let gaps = self.historyGapEpochs
+         let peerId = box.validation.peerId
+@@ -1704,6 +1716,10 @@
+             }
+             for id in box.absent where !box.answerIds.contains(id) && transaction.messageExists(id: id) {
+                 // The server no longer has it, whatever the view's tag (I-1: untagging it kept a ghost, stamped).
++                // A message already kept by a real server delete stays in place.
++                if RafGramWave2Hooks.shouldPreserveKeptDeletion(transaction: transaction, id: id, accountPeerId: accountPeerId) {
++                    continue
++                }
+                 _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+                 Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")
+             }
+--- a/submodules/TranslateUI/Sources/ChatTranslation.swift
++++ b/submodules/TranslateUI/Sources/ChatTranslation.swift
+@@ -347,10 +347,13 @@
+         return .single(nil)
+     }
+     
+-    // RafGram client translation is per chat and does not unlock Telegram Premium.
++    // RafGram offers the native translation bar for foreign-language chats
++    // without Premium. The per-chat switch only decides whether translation
++    // starts enabled. Secret chats stay excluded.
+     let rafGramChat = RafGramTranslate.chatEnabled(peerId: peerId.toInt64(), accountPeerId: context.account.peerId.toInt64())
+     let isSecret = peerId.namespace == Namespaces.Peer.SecretChat
+-    guard (rafGramChat && (!isSecret || RafGramTranslate.chatEnabled(peerId: peerId.toInt64(), accountPeerId: context.account.peerId.toInt64()))) || canTranslateChats(context: context) else {
++    let rafGramOffer = !isSecret
++    guard rafGramOffer || canTranslateChats(context: context) else {
+         return .single(nil)
+     }
+     let rafGramAutoTranslate = rafGramChat
+@@ -358,7 +361,7 @@
+     let loggingEnabled = context.sharedContext.immediateExperimentalUISettings.logLanguageRecognition
+     
+     if #available(iOS 12.0, *) {
+-        var baseLang = rafGramAutoTranslate ? RafGramTranslate.prefs().targetLang : context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
++        var baseLang = rafGramOffer ? RafGramTranslate.prefs().targetLang : context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
+         let rawSuffix = "-raw"
+         if baseLang.hasSuffix(rawSuffix) {
+             baseLang = String(baseLang.dropLast(rawSuffix.count))
+@@ -378,18 +381,18 @@
+             context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AutoTranslateEnabled(id: peerId))
+         )
+         |> mapToSignal { settings, autoTranslateEnabled in
+-            if !rafGramAutoTranslate && !canTranslateChats(context: context) {
++            if !rafGramOffer && !canTranslateChats(context: context) {
+                 return .single(nil)
+             }
+-            if !rafGramAutoTranslate && !settings.translateChats && !autoTranslateEnabled {
++            if !rafGramOffer && !settings.translateChats && !autoTranslateEnabled {
+                 return .single(nil)
+             }
+             
+             var dontTranslateLanguages = Set<String>()
+-            if rafGramAutoTranslate {
+-                // Only Arabic itself is skipped; every other language in a
+-                // channel/group is offered translation into Arabic.
+-                dontTranslateLanguages = ["ar"]
++            if rafGramOffer {
++                // Only the target language is skipped, so a Chinese chat
++                // still offers the bar when the target is Arabic.
++                dontTranslateLanguages = [RafGramTranslate.prefs().targetLang]
+             } else if let ignoredLanguages = settings.ignoredLanguages {
+                 dontTranslateLanguages = Set(ignoredLanguages)
+             } else {
+@@ -404,7 +407,7 @@
+                 let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
+                 if let cached, let timestamp = cached.timestamp, cached.baseLang == baseLang && currentTime - timestamp < 60 * 60 {
+                     if !dontTranslateLanguages.contains(cached.fromLang) {
+-                        return .single(rafGramAutoTranslate ? cached.withToLang("ar") : cached)
++                        return .single(rafGramOffer ? cached.withToLang(RafGramTranslate.prefs().targetLang) : cached)
+                     } else {
+                         return .single(nil)
+                     }
+@@ -511,7 +514,7 @@
+                                 baseLang: baseLang,
+                                 fromLang: fromLang,
+                                 timestamp: currentTime,
+-                                toLang: rafGramAutoTranslate ? "ar" : cached?.toLang,
++                                toLang: rafGramOffer ? RafGramTranslate.prefs().targetLang : cached?.toLang,
+                                 isEnabled: isEnabled
+                             )
+                             let _ = updateChatTranslationState(engine: context.engine, peerId: peerId, threadId: threadId, state: state).start()
+--- a/submodules/TranslateUI/Sources/Translate.swift
++++ b/submodules/TranslateUI/Sources/Translate.swift
+@@ -197,7 +197,10 @@
+     // The translation itself still runs through the existing per-message
+     // path (messages.translateText / iOS system sheet); secret chats keep
+     // their upstream exclusion in the context menu.
+-    let rafGramTranslation = RafGramWave2.isEnabled(.translation, accountPeerId: context.account.peerId.toInt64())
++    // Per-message Translate is always offered for foreign text. The old
++    // global switch is no longer required: the chat bar and this action
++    // are the entry points, and secret chats are excluded by the menu.
++    let rafGramTranslation = true
+     let effectiveShowTranslate = showTranslate || rafGramTranslation
+     let effectiveIgnoredLanguages: [String]? = rafGramTranslation ? [] : ignoredLanguages
+     guard effectiveShowTranslate || showTranslateIfTopical, text.count > 0 else {
+--- a/submodules/TelegramUI/Sources/ChatControllerContentData.swift
++++ b/submodules/TelegramUI/Sources/ChatControllerContentData.swift
+@@ -2236,14 +2236,16 @@
+                         if counterAndTimestamp.0 >= 3 {
+                             maybeSuggestPremium = true
+                         }
+-                        // RafGram auto-translate: the in-chat translation bar
+-                        // (per-chat on/off) shows without Premium, into Arabic.
++                        // RafGram: the native translation bar shows for a
++                        // foreign-language chat without Premium. The per-chat
++                        // switch only starts translation enabled.
+                         let rafGramAutoTranslate = RafGramTranslate.chatEnabled(peerId: peerId.toInt64(), accountPeerId: context.account.peerId.toInt64())
+-                        if (isPremium || maybeSuggestPremium || hasAutoTranslate || rafGramAutoTranslate) && !isHidden {
++                        let rafGramOffer = peerId.namespace != Namespaces.Peer.SecretChat
++                        if (isPremium || maybeSuggestPremium || hasAutoTranslate || rafGramOffer) && !isHidden {
+                             return chatTranslationState(context: context, peerId: peerId, threadId: chatLocation.threadId)
+                             |> map { translationState -> ChatPresentationTranslationState? in
+-                                let target = rafGramAutoTranslate ? RafGramTranslate.prefs().targetLang : baseLanguageCode
+-                                if let translationState, !translationState.fromLang.isEmpty && (translationState.fromLang != target || translationState.isEnabled) {
++                                let target = rafGramOffer ? RafGramTranslate.prefs().targetLang : baseLanguageCode
++                                if let translationState, RafGramTranslate.shouldOfferChatBar(isSecretChat: !rafGramOffer, fromLang: translationState.fromLang, targetLang: target) || (translationState.isEnabled && !translationState.fromLang.isEmpty) {
+                                     return ChatPresentationTranslationState(isEnabled: translationState.isEnabled || rafGramAutoTranslate, fromLang: translationState.fromLang, toLang: translationState.toLang ?? target)
+                                 } else {
+                                     return nil
+--- a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
++++ b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
+@@ -2488,7 +2488,8 @@
+                 )
+                 
+                 var translateToLanguage: (fromLang: String, toLang: String)?
+-                if let translationState, (isPremium || autoTranslate)  && translationState.isEnabled {
++                let rafGramChatTranslate = chatLocation.peerId.map { RafGramTranslate.chatEnabled(peerId: $0.toInt64(), accountPeerId: context.account.peerId.toInt64()) } ?? false
++                if let translationState, (isPremium || autoTranslate || rafGramChatTranslate) && translationState.isEnabled {
+                     var languageCode = translationState.toLang ?? chatPresentationData.strings.baseLanguageCode
+                     let rawSuffix = "-raw"
+                     if languageCode.hasSuffix(rawSuffix) {
+--- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
++++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+@@ -1553,10 +1553,17 @@
+                 if let peerId = chatPresentationInterfaceState.chatLocation.peerId, peerId.namespace == Namespaces.Peer.SecretChat {
+                     canTranslate = false
+                 }
+-                if canTranslate {
++                let rafGramSecret = chatPresentationInterfaceState.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
++                let rafGramOfferMessage = RafGramTranslate.shouldOfferMessageTranslate(text: translationText, detectedLang: RafGramTranslate.detect(translationText), targetLang: RafGramTranslate.prefs().targetLang, isSecretChat: rafGramSecret)
++                if canTranslate || rafGramOfferMessage {
+                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuTranslate, icon: { theme in
+                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
+                     }, action: { _, f in
++                        if rafGramOfferMessage {
++                            rafGramTranslateVisible(account: context.account, messageIds: [message.id], toLang: RafGramTranslate.prefs().targetLang, force: true)
++                            f(.default)
++                            return
++                        }
+                         if let richTranslationPage {
+                             controllerInteraction.translateRichMessage(message.id, richTranslationPage, !isCopyProtected)
+                             f(.default)
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
+@@ -4365,6 +4365,9 @@
+             guard let self, let peerId = self.chatLocation.peerId else {
+                 return
+             }
++            if peerId.namespace != Namespaces.Peer.SecretChat {
++                RafGramTranslate.setChatEnabled(type == .translated, peerId: peerId.toInt64(), accountPeerId: self.context.account.peerId.toInt64())
++            }
+             let _ = (updateChatTranslationStateInteractively(engine: self.context.engine, peerId: peerId, threadId: self.chatLocation.threadId,  { current in
+                 return current?.withIsEnabled(type == .translated)
+             })
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenPeer.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerOpenPeer.swift
+@@ -82,6 +82,7 @@
+ import MediaPasteboardUI
+ import ChatListHeaderComponent
+ import ChatControllerInteraction
++import RafGramKit
+ import FeaturedStickersScreen
+ import ChatEntityKeyboardInputNode
+ import StorageUsageScreen
+@@ -462,6 +463,17 @@
+             }
+         }
+ 
++        if peerId.namespace != Namespaces.Peer.SecretChat {
++            let rafGramAccount = self.context.account.peerId.toInt64()
++            let translateOn = RafGramTranslate.chatEnabled(peerId: peerId.toInt64(), accountPeerId: rafGramAccount)
++            items.append(.action(ContextMenuActionItem(text: translateOn ? "إيقاف الترجمة" : "ترجمة المحادثة", icon: { theme in
++                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.contextMenu.primaryColor)
++            }, action: { _, f in
++                RafGramTranslate.setChatEnabled(!translateOn, peerId: peerId.toInt64(), accountPeerId: rafGramAccount)
++                f(.default)
++            })))
++        }
++
+         let presentationData = self.presentationData
+         
+         let contextController = makeContextController(presentationData: presentationData, source: .reference(HeaderContextReferenceContentSource(controller: self, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items))), gesture: gesture)
+--- a/submodules/TelegramUI/Sources/NavigateToChatController.swift
++++ b/submodules/TelegramUI/Sources/NavigateToChatController.swift
+@@ -30,7 +30,10 @@
+     let rafGramAccountPeerId = params.context.account.peerId.toInt64()
+     // ChatLocation.peerId is EnginePeer.Id? (nil for custom contents):
+     // never call toInt64() on it directly.
++    // Lock and hidden chats off: do not touch Keychain or the privacy
++    // sets. A normal tap must reach the push immediately.
+     if let rafGramPeerId = params.chatLocation.asChatLocation.peerId?.toInt64(),
++       (RafGramWave2.isEnabled(.chatLock, accountPeerId: rafGramAccountPeerId) || RafGramWave2.isEnabled(.hiddenChats, accountPeerId: rafGramAccountPeerId)),
+        RafGramWave2.needsAuthentication(peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId) {
+         RafGramWave2.authenticate(reason: "فتح محادثة مقفلة أو مخفية") { ok in
+             if ok {
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+@@ -261,7 +261,9 @@
+     
+     // RafGram deleted-in-place badge (patch 0009): the attribute only
+     // exists when keepDeleted captured the message, so it needs no gate.
+-    if message.attributes.contains(where: { $0 is RafGramDeletedMessageAttribute }) {
++    if message.id.namespace == Namespaces.Message.Cloud,
++       message.id.peerId.namespace != Namespaces.Peer.SecretChat,
++       message.attributes.contains(where: { $0 is RafGramDeletedMessageAttribute }) {
+         dateText = "محذوفة • \(dateText)"
+     } else if message.editedTime != nil,
+               RafGramStore.shared.isOn(.keepEdited, accountPeerId: context.account.peerId.toInt64()) {
+--- a/submodules/ChatListUI/Sources/ChatListController.swift
++++ b/submodules/ChatListUI/Sources/ChatListController.swift
+@@ -37,6 +37,7 @@
+ import EntityKeyboard
+ import TelegramStringFormatting
+ import ForumCreateTopicScreen
++import RafGramKit
+ import AnimationUI
+ import ChatTitleView
+ import PeerInfoUI
+@@ -3856,6 +3857,17 @@
+                 })))
+             }
+ 
++            if peerId.namespace != Namespaces.Peer.SecretChat {
++                let rafGramAccount = context.account.peerId.toInt64()
++                let translateOn = RafGramTranslate.chatEnabled(peerId: peerId.toInt64(), accountPeerId: rafGramAccount)
++                items.append(.action(ContextMenuActionItem(text: translateOn ? "إيقاف الترجمة" : "ترجمة المحادثة", icon: { theme in
++                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.contextMenu.primaryColor)
++                }, action: { _, f in
++                    RafGramTranslate.setChatEnabled(!translateOn, peerId: peerId.toInt64(), accountPeerId: rafGramAccount)
++                    f(.default)
++                })))
++            }
++
+             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+             let contextController = makeContextController(presentationData: presentationData, source: .reference(HeaderContextReferenceContentSource(controller: sourceController, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items))), gesture: gesture)
+             sourceController.presentInGlobalOverlay(contextController)
+--- a/submodules/TelegramCore/Sources/Utils/RafGramTranslateWiring.swift
++++ b/submodules/TelegramCore/Sources/Utils/RafGramTranslateWiring.swift
+@@ -6,14 +6,14 @@
+ /// RafGram on-device / BYOK translation for visible messages.
+ /// Writes the same TranslationMessageAttribute Telegram already renders,
+ /// so the bubble looks native. Never calls Telegram's translateText.
+-public func rafGramTranslateVisible(account: Account, messageIds: [MessageId], toLang: String) {
++public func rafGramTranslateVisible(account: Account, messageIds: [MessageId], toLang: String, force: Bool = false) {
+     let accountPeerId = account.peerId.toInt64()
+     let _ = (account.postbox.transaction { transaction -> [(MessageId, String, Bool)] in
+         var items: [(MessageId, String, Bool)] = []
+         for id in messageIds {
+             guard let message = transaction.getMessage(id) else { continue }
+             let peerId = id.peerId.toInt64()
+-            guard RafGramTranslate.chatEnabled(peerId: peerId, accountPeerId: accountPeerId) else { continue }
++            guard force || RafGramTranslate.chatEnabled(peerId: peerId, accountPeerId: accountPeerId) else { continue }
+             let isSecret = id.peerId.namespace == Namespaces.Peer.SecretChat
+             if let existing = message.attributes.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute, existing.toLang == toLang, !existing.text.isEmpty {
+                 continue

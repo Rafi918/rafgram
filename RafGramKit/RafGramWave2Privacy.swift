@@ -265,6 +265,7 @@ public enum RafGramWave2 {
     public static func needsAuthentication(peerId: Int64, accountPeerId: Int64) -> Bool {
         // Flags + sets first: LAContext/Keychain must not be paid on
         // every chat open when lock/hidden are off (the common case).
+        // Unlocked chats must open from a normal tap with no prompt.
         let lockOn = isEnabled(.chatLock, accountPeerId: accountPeerId)
         let hiddenOn = isEnabled(.hiddenChats, accountPeerId: accountPeerId)
         guard lockOn || hiddenOn else { return false }

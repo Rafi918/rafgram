@@ -64,6 +64,24 @@ public enum RafGramTranslate {
         RafGramDefaults.shared.bool(forKey: "rafgram.\(accountPeerId).translateChat.\(peerId)")
     }
 
+    /// Non-secret chats may show the native translation bar when the
+    /// detected language is not the target. Premium is not required:
+    /// RafGram translates on device. Secret chats never offer this.
+    public static func shouldOfferChatBar(isSecretChat: Bool, fromLang: String, targetLang: String) -> Bool {
+        if isSecretChat { return false }
+        if fromLang.isEmpty { return false }
+        return fromLang != targetLang
+    }
+
+    /// Per-message Translate is offered for text with letters whose
+    /// language is not the target. A failed detection still offers it.
+    public static func shouldOfferMessageTranslate(text: String, detectedLang: String?, targetLang: String, isSecretChat: Bool) -> Bool {
+        if isSecretChat { return false }
+        guard text.rangeOfCharacter(from: .letters) != nil else { return false }
+        guard let detectedLang else { return true }
+        return detectedLang != targetLang
+    }
+
     public static func setChatEnabled(_ on: Bool, peerId: Int64, accountPeerId: Int64) {
         RafGramDefaults.shared.set(on, forKey: "rafgram.\(accountPeerId).translateChat.\(peerId)")
         RafGramNotify.post(.rafGramFlagsChanged)

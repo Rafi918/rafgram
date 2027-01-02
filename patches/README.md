@@ -51,3 +51,7 @@ Status and honest limits: docs/WAVE2_AR.md.
   copy, EXIF strip, fallback-PIN chat menu
 - 0027 Direct-first failback probe + AccountUtils defaults fallback
 - 0028 streamer mode masks phone and username on the Settings header
+- 0030 P0 hotfix: chat-open gate stays off when lock/hidden are off;
+  «محذوفة» only for a real server delete of a cloud message, and a
+  server re-fetch clears a stale badge; translation bar, header menu,
+  and per-message Translate for foreign-language chats without Premium

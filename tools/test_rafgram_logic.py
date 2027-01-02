@@ -77,6 +77,48 @@ def cache_key(text, source, target, iraqi):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def needs_authentication(lock_on, hidden_on, locked, hidden, peer_id):
+    if not lock_on and not hidden_on:
+        return False
+    return (lock_on and peer_id in locked) or (hidden_on and peer_id in hidden)
+
+
+def should_mark_deleted(keep_deleted, secret, cloud, incoming_other, already, server_delete):
+    return bool(server_delete and keep_deleted and not secret and cloud and incoming_other and not already)
+
+
+def should_offer_chat_bar(secret, from_lang, target):
+    return (not secret) and bool(from_lang) and from_lang != target
+
+
+def should_offer_message_translate(text, detected, target, secret):
+    if secret or not any(ch.isalpha() for ch in text):
+        return False
+    if detected is None:
+        return True
+    return detected != target
+
+
+def test_chat_open_and_deleted_and_translate_gates():
+    # Lock and hidden off: a normal tap never asks for authentication.
+    assert not needs_authentication(False, False, {1}, {2}, 1)
+    assert needs_authentication(True, False, {7}, set(), 7)
+    assert not needs_authentication(True, False, {7}, set(), 8)
+    # Deleted badge only for a server delete of a cloud message from someone else.
+    assert should_mark_deleted(True, False, True, True, False, True)
+    assert not should_mark_deleted(True, False, True, True, False, False)  # local removal
+    assert not should_mark_deleted(True, True, True, True, False, True)  # secret chat
+    assert not should_mark_deleted(True, False, False, True, False, True)  # not cloud
+    assert not should_mark_deleted(False, False, True, True, False, True)
+    # Chinese chat offers the bar; Arabic and secret chats do not.
+    assert should_offer_chat_bar(False, "zh", "ar")
+    assert not should_offer_chat_bar(False, "ar", "ar")
+    assert not should_offer_chat_bar(True, "zh", "ar")
+    assert should_offer_message_translate("欢迎使用", "zh", "ar", False)
+    assert not should_offer_message_translate("مرحبا", "ar", "ar", False)
+    assert not should_offer_message_translate("欢迎使用", "zh", "ar", True)
+
+
 def test_translation_rules():
     assert should_translate("Hello there", "en", "ar", {"ar"})
     assert not should_translate("مرحبا", "ar", "ar", {"ar"})
@@ -95,4 +137,5 @@ if __name__ == "__main__":
     test_proxy_parse()
     test_keywords_and_links()
     test_translation_rules()
+    test_chat_open_and_deleted_and_translate_gates()
     print("LOGIC TESTS PASS")
