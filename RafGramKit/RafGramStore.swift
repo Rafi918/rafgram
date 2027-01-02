@@ -555,13 +555,15 @@ public final class RafGramStore {
         lock.unlock()
         let dir = vaultDir(accountKey: accountKey)
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        let decoded = files.filter { $0.pathExtension == "vault" && !$0.lastPathComponent.contains(".media.") }
-            .compactMap { url in
+        let decoded: [ArchiveEntry] = files.filter { $0.pathExtension == "vault" && !$0.lastPathComponent.contains(".media.") }
+            .compactMap { url -> ArchiveEntry? in
                 guard let sealed = try? Data(contentsOf: url),
                       let json = open(sealed, accountKey: accountKey) else { return nil }
                 return try? JSONDecoder().decode(ArchiveEntry.self, from: json)
             }
-            .sorted { $0.capturedAt > $1.capturedAt }
+            .sorted { (lhs: ArchiveEntry, rhs: ArchiveEntry) -> Bool in
+                lhs.capturedAt > rhs.capturedAt
+            }
         lock.lock(); entriesCache[accountKey] = decoded; lock.unlock()
         return decoded
     }
@@ -592,7 +594,7 @@ public final class RafGramStore {
                       let json = open(sealed, accountKey: accountKey) else { return nil }
                 return try? JSONDecoder().decode(ArchiveEntry.self, from: json)
             }
-            .sorted { $0.capturedAt > $1.capturedAt }
+            .sorted { (lhs: ArchiveEntry, rhs: ArchiveEntry) -> Bool in lhs.capturedAt > rhs.capturedAt }
             .first
     }
 
@@ -613,7 +615,7 @@ public final class RafGramStore {
                       entry.kind == "edited" else { return nil }
                 return entry
             }
-            .sorted { $0.capturedAt < $1.capturedAt }
+            .sorted { (lhs: ArchiveEntry, rhs: ArchiveEntry) -> Bool in lhs.capturedAt < rhs.capturedAt }
     }
 
     public func openMedia(fileName: String) -> Data? {
