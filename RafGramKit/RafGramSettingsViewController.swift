@@ -307,7 +307,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             let on = RafGramStore.shared.isOn(.ghostRead) || RafGramStore.shared.isOn(.ghostTyping)
             return ("وضع الشبح", on ? "مفعّل" : "مطفأ", "Ghost mode", on ? "On" : "Off")
         case .vault:
-            return ("الخزنة", RafGramArabicPlurals.items(RafGramStore.shared.entryCount()),
+            return ("الحفظ", RafGramArabicPlurals.items(RafGramStore.shared.entryCount()),
                     "Vault", "Saved items")
         case .appearance:
             return ("المظهر", "الخط والخلفية", "Appearance", "Font and wallpaper")
@@ -447,7 +447,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             content.secondaryText = nil
             cell.accessoryType = .disclosureIndicator
         case .wipeVault:
-            content.text = t("مسح الخزنة", "Clear vault")
+            content.text = t("مسح الحفظ", "Clear vault")
             content.textProperties.color = .systemRed
             content.secondaryText = nil
         }
@@ -549,7 +549,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             }
         case .wipeVault:
             let alert = UIAlertController(
-                title: t("مسح الخزنة؟", "Clear the vault?"),
+                title: t("مسح الحفظ؟", "Clear the vault?"),
                 message: t("ينمسح كل المحذوف والمعدّل المحفوظ لهذا الحساب نهائياً.",
                            "All saved deleted and edited messages for this account are deleted for good."),
                 preferredStyle: .alert)
@@ -684,6 +684,22 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
 }
 
 final class RafGramArchiveViewController: UITableViewController {
+    /// Cached short date+time formatter (main-thread cell path), rebuilt
+    /// only if the locale changes under us.
+    private static var cachedDateFormatter: (locale: Locale, formatter: DateFormatter)?
+    private static func dateFormatter() -> DateFormatter {
+        let locale = Locale.current
+        if let cached = cachedDateFormatter, cached.locale == locale {
+            return cached.formatter
+        }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        cachedDateFormatter = (locale, formatter)
+        return formatter
+    }
+
     private var entries: [RafGramStore.ArchiveEntry] = []
     init() { super.init(style: .insetGrouped); title = "المحفوظ" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -693,7 +709,7 @@ final class RafGramArchiveViewController: UITableViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if RafGramStore.shared.isOn(.decoyPIN) {
-            let alert = UIAlertController(title: "رمز الخزنة", message: nil, preferredStyle: .alert)
+            let alert = UIAlertController(title: "رمز الحفظ", message: nil, preferredStyle: .alert)
             alert.addTextField { $0.isSecureTextEntry = true; $0.keyboardType = .numberPad }
             alert.addAction(UIAlertAction(title: "فتح", style: .default) { [weak self] _ in
                 let pin = alert.textFields?.first?.text ?? ""
@@ -704,7 +720,7 @@ final class RafGramArchiveViewController: UITableViewController {
                     return
                 }
                 RafGramDecoyVault.clear()
-                RafGramBiometricGate.run(reason: "فتح الخزنة") {
+                RafGramBiometricGate.run(reason: "فتح الحفظ") {
                     self?.authenticated = true
                     self?.reloadEntries()
                 }
@@ -713,7 +729,7 @@ final class RafGramArchiveViewController: UITableViewController {
             present(alert, animated: true)
             return
         }
-        RafGramBiometricGate.run(reason: "فتح الخزنة") { [weak self] in
+        RafGramBiometricGate.run(reason: "فتح الحفظ") { [weak self] in
             self?.authenticated = true
             self?.reloadEntries()
         }
@@ -736,7 +752,7 @@ final class RafGramArchiveViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "e") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "e")
         if !authenticated {
-            cell.textLabel?.text = "الخزنة مقفلة"
+            cell.textLabel?.text = "الحفظ مقفل"
             cell.detailTextLabel?.text = nil
         } else if entries.isEmpty {
             cell.textLabel?.text = "لا شيء محفوظ بعد"
@@ -746,7 +762,7 @@ final class RafGramArchiveViewController: UITableViewController {
             let kind = e.kind == "deleted" ? "محذوفة" : (e.kind == "edited" ? "معدّلة" : (e.kind == "restricted" ? "مقيدة" : "مرة واحدة"))
             cell.textLabel?.text = e.text.isEmpty ? "(وسائط)" : e.text
             cell.textLabel?.numberOfLines = 3
-            cell.detailTextLabel?.text = kind + " · " + DateFormatter.localizedString(from: e.capturedAt, dateStyle: .short, timeStyle: .short)
+            cell.detailTextLabel?.text = kind + " · " + Self.dateFormatter().string(from: e.capturedAt)
             if let from = e.editedFromText, !from.isEmpty {
                 cell.detailTextLabel?.text = "قبل: \(from)"
             }
@@ -759,7 +775,7 @@ final class RafGramArchiveViewController: UITableViewController {
         tableView.deselectRow(at: indexPath, animated: true)
         guard authenticated, !entries.isEmpty else { return }
         let e = entries[indexPath.row]
-        RafGramBiometricGate.run(reason: "تصدير من الخزنة") { [weak self] in
+        RafGramBiometricGate.run(reason: "تصدير من الحفظ") { [weak self] in
             self?.shareEntry(e)
         }
     }

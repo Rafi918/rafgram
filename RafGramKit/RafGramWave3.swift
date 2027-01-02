@@ -9,10 +9,13 @@ import CryptoKit
 
 public enum RafGramWave3 {
     // MARK: Arabic normalisation (shared by filters/search)
+    private static let normalizeMap: [Character: Character] = [
+        "أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي", "ؤ": "و", "ئ": "ي",
+    ]
+
     public static func normalizeAr(_ s: String) -> String {
         var t = s.lowercased()
-        let map: [Character: Character] = ["أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي", "ؤ": "و", "ئ": "ي"]
-        t = String(t.map { map[$0] ?? $0 })
+        t = String(t.map { Self.normalizeMap[$0] ?? $0 })
         t = t.unicodeScalars.filter { !(0x064B...0x0652).contains($0.value) && $0.value != 0x0640 }
             .map(String.init).joined()
         return t.split(separator: " ").joined(separator: " ")
@@ -26,11 +29,34 @@ public enum RafGramWave3 {
     }
     public enum FilterDecision: Equatable { case allow, silence, hide }
 
+    /// Normalised rule phrases, cached: decide() runs per incoming
+    /// message and must not re-normalise every phrase every time.
+    private static var normalizedPhraseCache: [String: String] = [:]
+    private static let normalizedPhraseLock = NSLock()
+
+    private static func normalizedPhrase(_ phrase: String) -> String {
+        normalizedPhraseLock.lock()
+        if let cached = normalizedPhraseCache[phrase] {
+            normalizedPhraseLock.unlock()
+            return cached
+        }
+        normalizedPhraseLock.unlock()
+        let normalized = normalizeAr(phrase)
+        normalizedPhraseLock.lock()
+        if normalizedPhraseCache.count >= 512 { normalizedPhraseCache.removeAll() }
+        normalizedPhraseCache[phrase] = normalized
+        normalizedPhraseLock.unlock()
+        return normalized
+    }
+
     public static func decide(text: String, rules: [KeywordRule]) -> FilterDecision {
+        // Gate first: no rules (the common case) must cost nothing —
+        // not even normalising the message text.
+        guard rules.contains(where: { !$0.phrase.isEmpty }) else { return .allow }
         let hay = normalizeAr(text)
         var result: FilterDecision = .allow
         for rule in rules where !rule.phrase.isEmpty {
-            if hay.contains(normalizeAr(rule.phrase)) {
+            if hay.contains(normalizedPhrase(rule.phrase)) {
                 if rule.hideMessage { return .hide }
                 result = .silence
             }
@@ -105,14 +131,35 @@ public enum RafGramWave3 {
         RafGramDefaults.shared.removeObject(forKey: defaultsKey("decoy", accountKey: accountKey))
     }
 
+    /// In-memory caches for the JSON/dictionary lists below: chat-list
+    /// hooks (isLocallyPinned, foldersContaining, category) must not
+    /// re-decode JSON from UserDefaults per row. Every save* writer
+    /// below refreshes its cache, so they cannot go stale in-app.
+    private static let listCacheLock = NSLock()
+    private static var categoriesCache: [String: [String: String]] = [:]
+    private static var pinsCache: [String: [LocalPin]] = [:]
+    private static var foldersCache: [String: [LocalFolder]] = [:]
+    private static var bookmarksCache: [String: [Bookmark]] = [:]
+
     // MARK: Chat categories
+    private static func categoriesMap(accountKey: String) -> [String: String] {
+        listCacheLock.lock()
+        if let cached = categoriesCache[accountKey] {
+            listCacheLock.unlock()
+            return cached
+        }
+        listCacheLock.unlock()
+        let map = (RafGramDefaults.shared.dictionary(forKey: defaultsKey("categories", accountKey: accountKey)) as? [String: String]) ?? [:]
+        listCacheLock.lock(); categoriesCache[accountKey] = map; listCacheLock.unlock()
+        return map
+    }
     public static func category(peerId: Int64, accountKey: String) -> String? {
-        let map = RafGramDefaults.shared.dictionary(forKey: defaultsKey("categories", accountKey: accountKey)) as? [String: String]
-        return map?[String(peerId)]
+        categoriesMap(accountKey: accountKey)[String(peerId)]
     }
     public static func setCategory(_ category: String?, peerId: Int64, accountKey: String) {
-        var map = (RafGramDefaults.shared.dictionary(forKey: defaultsKey("categories", accountKey: accountKey)) as? [String: String]) ?? [:]
+        var map = categoriesMap(accountKey: accountKey)
         if let category, !category.isEmpty { map[String(peerId)] = category } else { map[String(peerId)] = nil }
+        listCacheLock.lock(); categoriesCache[accountKey] = map; listCacheLock.unlock()
         RafGramDefaults.shared.set(map, forKey: defaultsKey("categories", accountKey: accountKey))
     }
 
@@ -130,12 +177,25 @@ public enum RafGramWave3 {
         }
     }
     public static func localPins(accountKey: String) -> [LocalPin] {
-        guard let data = RafGramDefaults.shared.data(forKey: defaultsKey("localPins", accountKey: accountKey)),
-              let list = try? JSONDecoder().decode([LocalPin].self, from: data) else { return [] }
-        return list.sorted { $0.order < $1.order }
+        listCacheLock.lock()
+        if let cached = pinsCache[accountKey] {
+            listCacheLock.unlock()
+            return cached
+        }
+        listCacheLock.unlock()
+        let list: [LocalPin]
+        if let data = RafGramDefaults.shared.data(forKey: defaultsKey("localPins", accountKey: accountKey)),
+           let decoded = try? JSONDecoder().decode([LocalPin].self, from: data) {
+            list = decoded.sorted { $0.order < $1.order }
+        } else {
+            list = []
+        }
+        listCacheLock.lock(); pinsCache[accountKey] = list; listCacheLock.unlock()
+        return list
     }
     private static func saveLocalPins(_ list: [LocalPin], accountKey: String) {
         let renumbered = list.enumerated().map { LocalPin(peerId: $0.element.peerId, order: $0.offset, pinnedAt: $0.element.pinnedAt) }
+        listCacheLock.lock(); pinsCache[accountKey] = renumbered; listCacheLock.unlock()
         if let data = try? JSONEncoder().encode(renumbered) {
             RafGramDefaults.shared.set(data, forKey: defaultsKey("localPins", accountKey: accountKey))
         }
@@ -190,13 +250,26 @@ public enum RafGramWave3 {
         }
     }
     public static func localFolders(accountKey: String) -> [LocalFolder] {
-        guard let data = RafGramDefaults.shared.data(forKey: defaultsKey("localFolders", accountKey: accountKey)),
-              let list = try? JSONDecoder().decode([LocalFolder].self, from: data) else { return [] }
-        return list.sorted { $0.order < $1.order }
+        listCacheLock.lock()
+        if let cached = foldersCache[accountKey] {
+            listCacheLock.unlock()
+            return cached
+        }
+        listCacheLock.unlock()
+        let list: [LocalFolder]
+        if let data = RafGramDefaults.shared.data(forKey: defaultsKey("localFolders", accountKey: accountKey)),
+           let decoded = try? JSONDecoder().decode([LocalFolder].self, from: data) {
+            list = decoded.sorted { $0.order < $1.order }
+        } else {
+            list = []
+        }
+        listCacheLock.lock(); foldersCache[accountKey] = list; listCacheLock.unlock()
+        return list
     }
     private static func saveLocalFolders(_ list: [LocalFolder], accountKey: String) {
         var renumbered = list
         for i in renumbered.indices { renumbered[i].order = i }
+        listCacheLock.lock(); foldersCache[accountKey] = renumbered; listCacheLock.unlock()
         if let data = try? JSONEncoder().encode(renumbered) {
             RafGramDefaults.shared.set(data, forKey: defaultsKey("localFolders", accountKey: accountKey))
         }
@@ -287,8 +360,20 @@ public enum RafGramWave3 {
     }
     public static let bookmarkCap = 500
     public static func bookmarks(accountKey: String) -> [Bookmark] {
-        guard let data = RafGramDefaults.shared.data(forKey: defaultsKey("bookmarks", accountKey: accountKey)),
-              let list = try? JSONDecoder().decode([Bookmark].self, from: data) else { return [] }
+        listCacheLock.lock()
+        if let cached = bookmarksCache[accountKey] {
+            listCacheLock.unlock()
+            return cached
+        }
+        listCacheLock.unlock()
+        let list: [Bookmark]
+        if let data = RafGramDefaults.shared.data(forKey: defaultsKey("bookmarks", accountKey: accountKey)),
+           let decoded = try? JSONDecoder().decode([Bookmark].self, from: data) {
+            list = decoded
+        } else {
+            list = []
+        }
+        listCacheLock.lock(); bookmarksCache[accountKey] = list; listCacheLock.unlock()
         return list
     }
     public static func toggleBookmark(_ bookmark: Bookmark, accountKey: String) -> Bool {
@@ -303,6 +388,7 @@ public enum RafGramWave3 {
         return true
     }
     private static func saveBookmarks(_ list: [Bookmark], accountKey: String) {
+        listCacheLock.lock(); bookmarksCache[accountKey] = list; listCacheLock.unlock()
         if let data = try? JSONEncoder().encode(list) {
             RafGramDefaults.shared.set(data, forKey: defaultsKey("bookmarks", accountKey: accountKey))
         }

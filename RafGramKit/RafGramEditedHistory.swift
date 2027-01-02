@@ -32,6 +32,16 @@ public enum RafGramEditedHistory {
 }
 
 private final class RafGramEditedHistoryViewController: UITableViewController {
+    /// One formatter for every cell (main thread only): allocating a
+    /// DateFormatter per cell is a classic scroll stall.
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_IQ")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
     private let peerId: Int64
     private let messageId: Int32
     private let accountPeerId: Int64
@@ -92,12 +102,8 @@ private final class RafGramEditedHistoryViewController: UITableViewController {
             content.secondaryText = "التعديلات التي حدثت قبل تثبيت RafGram أو قبل تشغيل «المعدّلة» لا يمكن استرجاعها."
         } else {
             let entry = versions[indexPath.row]
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "ar_IQ")
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .short
             content.text = entry.editedFromText ?? entry.text
-            content.secondaryText = "قبل التعديل • \(formatter.string(from: entry.capturedAt))"
+            content.secondaryText = "قبل التعديل • \(Self.dateFormatter.string(from: entry.capturedAt))"
         }
         cell.contentConfiguration = content
         cell.selectionStyle = .none

@@ -671,28 +671,29 @@ public struct RafGramTemplate: Codable, Identifiable, Equatable {
     /// Expands {الاسم}/{name}, {التاريخ}/{date}, {الوقت}/{time} and
     /// {اليوم}/{day}. Unknown placeholders are left untouched.
     public func rendered(name: String = "") -> String {
+        // Gate first: most templates have no placeholder at all, and a
+        // DateFormatter allocation per send is pure waste then. Each
+        // formatter/value is built lazily, only for placeholders present.
+        guard body.contains("{") else { return body }
         let now = Date()
-        let dateFormatter = DateFormatter()
-        dateFormatter.locale = Locale(identifier: "ar_IQ")
-        dateFormatter.dateStyle = .medium
-        let timeFormatter = DateFormatter()
-        timeFormatter.locale = Locale(identifier: "ar_IQ")
-        timeFormatter.timeStyle = .short
-        let dayFormatter = DateFormatter()
-        dayFormatter.locale = Locale(identifier: "ar_IQ")
-        dayFormatter.dateFormat = "EEEE"
+        func formatted(_ configure: (DateFormatter) -> Void) -> String {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "ar_IQ")
+            configure(formatter)
+            return formatter.string(from: now)
+        }
         var text = body
-        let pairs: [(String, String)] = [
-            ("{الاسم}", name), ("{name}", name),
-            ("{التاريخ}", dateFormatter.string(from: now)),
-            ("{date}", dateFormatter.string(from: now)),
-            ("{الوقت}", timeFormatter.string(from: now)),
-            ("{time}", timeFormatter.string(from: now)),
-            ("{اليوم}", dayFormatter.string(from: now)),
-            ("{day}", dayFormatter.string(from: now)),
+        let pairs: [(String, () -> String)] = [
+            ("{الاسم}", { name }), ("{name}", { name }),
+            ("{التاريخ}", { formatted { $0.dateStyle = .medium } }),
+            ("{date}", { formatted { $0.dateStyle = .medium } }),
+            ("{الوقت}", { formatted { $0.timeStyle = .short } }),
+            ("{time}", { formatted { $0.timeStyle = .short } }),
+            ("{اليوم}", { formatted { $0.dateFormat = "EEEE" } }),
+            ("{day}", { formatted { $0.dateFormat = "EEEE" } }),
         ]
-        for (placeholder, value) in pairs {
-            text = text.replacingOccurrences(of: placeholder, with: value)
+        for (placeholder, value) in pairs where text.contains(placeholder) {
+            text = text.replacingOccurrences(of: placeholder, with: value())
         }
         return text
     }

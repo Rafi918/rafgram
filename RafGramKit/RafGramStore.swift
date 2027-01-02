@@ -55,7 +55,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .unlimitedAccounts: return "حسابات بلا حد"
         case .keywordFilters: return "فلاتر الكلمات"
         case .streamerMode: return "وضع البث"
-        case .decoyPIN: return "رمز وهمي للخزنة"
+        case .decoyPIN: return "رمز وهمي للحفظ"
         case .chatCategories: return "تصنيفات المحادثات"
         case .bookmarks: return "العلامات المرجعية"
         case .forwardNoSource: return "توجيه بلا مصدر"
@@ -104,7 +104,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .ghostSendRead: return "مقروء عند الرد فقط"
         case .stripExif: return "مسح بيانات الصور"
         case .cleanLinks: return "نسخ رابط نظيف"
-        case .biometricVault: return "قفل الخزنة"
+        case .biometricVault: return "قفل الحفظ"
         }
     }
 
@@ -131,7 +131,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .unlimitedAccounts: return "تجاوز حد الحسابات المعتاد"
         case .keywordFilters: return "إخفاء أو كتم رسائل بكلمات تختارها"
         case .streamerMode: return "إخفاء الرقم والاسم عند مشاركة الشاشة"
-        case .decoyPIN: return "رمز ثانٍ يفتح خزنة فارغة"
+        case .decoyPIN: return "رمز ثانٍ يفتح حفظاً فارغاً"
         case .chatCategories: return "تجميع محادثاتك بتصنيفاتك الخاصة"
         case .bookmarks: return "حفظ رسائل مهمة والرجوع لها بسرعة"
         case .forwardNoSource: return "كل توجيه بلا سطر «مُعاد توجيهها من» (المحفوظة تبقى بمصدرها)"
@@ -180,7 +180,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .ghostSendRead: return "تأكيد القراءة يصل فقط بعد أن ترد في المحادثة"
         case .stripExif: return "إزالة الموقع وبيانات الكاميرا قبل إرسال الصور"
         case .cleanLinks: return "نسخ الروابط بعد حذف معاملات التتبع"
-        case .biometricVault: return "بصمة أو رمز قبل فتح الخزنة أو تصديرها"
+        case .biometricVault: return "بصمة أو رمز قبل فتح الحفظ أو تصديره"
         }
     }
 
@@ -408,12 +408,37 @@ public final class RafGramStore {
         return value
     }
 
+    /// Per-chat ghost override cache: isGhostOn runs on chat-open and
+    /// receipt paths, so it must not build a defaults key + hit
+    /// UserDefaults per call. setGhostOverride is the only writer.
+    private struct GhostKey: Hashable { let account: Int64; let peer: Int64 }
+    private var ghostOverrideCache: [GhostKey: Bool] = [:]
+    private var ghostOverrideAbsent: Set<GhostKey> = []
+    private var ghostOverrideIdsCache: [Int64: [Int64]] = [:]
+    private let ghostLock = NSLock()
+
     /// Per-chat ghost override: nil = follow the account switch,
     /// true = force ghost on for this chat, false = force it off.
     public func ghostOverride(peerId: Int64, accountPeerId: Int64) -> Bool? {
+        let cacheKey = GhostKey(account: accountPeerId, peer: peerId)
+        ghostLock.lock()
+        if let cached = ghostOverrideCache[cacheKey] {
+            ghostLock.unlock()
+            return cached
+        }
+        if ghostOverrideAbsent.contains(cacheKey) {
+            ghostLock.unlock()
+            return nil
+        }
+        ghostLock.unlock()
         let key = "rafgram.\(accountPeerId).ghostOverride.\(peerId)"
-        guard defaults.object(forKey: key) != nil else { return nil }
-        return defaults.bool(forKey: key)
+        guard defaults.object(forKey: key) != nil else {
+            ghostLock.lock(); ghostOverrideAbsent.insert(cacheKey); ghostLock.unlock()
+            return nil
+        }
+        let value = defaults.bool(forKey: key)
+        ghostLock.lock(); ghostOverrideCache[cacheKey] = value; ghostLock.unlock()
+        return value
     }
 
     public func setGhostOverride(_ value: Bool?, peerId: Int64, accountPeerId: Int64) {
@@ -423,15 +448,36 @@ public final class RafGramStore {
         } else {
             defaults.removeObject(forKey: key)
         }
+        let cacheKey = GhostKey(account: accountPeerId, peer: peerId)
+        ghostLock.lock()
+        if let value {
+            ghostOverrideCache[cacheKey] = value
+            ghostOverrideAbsent.remove(cacheKey)
+        } else {
+            ghostOverrideCache[cacheKey] = nil
+            ghostOverrideAbsent.insert(cacheKey)
+        }
+        ghostOverrideIdsCache[accountPeerId] = nil
+        ghostLock.unlock()
         RafGramNotify.post(.rafGramFlagsChanged)
     }
 
     public func ghostOverridePeerIds(accountPeerId: Int64) -> [Int64] {
+        // Cached: dictionaryRepresentation() copies every defaults key,
+        // and Settings asks for this count while rendering a cell.
+        ghostLock.lock()
+        if let cached = ghostOverrideIdsCache[accountPeerId] {
+            ghostLock.unlock()
+            return cached
+        }
+        ghostLock.unlock()
         let prefix = "rafgram.\(accountPeerId).ghostOverride."
-        return defaults.dictionaryRepresentation().keys.compactMap { key in
+        let ids = defaults.dictionaryRepresentation().keys.compactMap { key in
             guard key.hasPrefix(prefix) else { return nil }
             return Int64(key.dropFirst(prefix.count))
         }.sorted()
+        ghostLock.lock(); ghostOverrideIdsCache[accountPeerId] = ids; ghostLock.unlock()
+        return ids
     }
 
     /// Ghost decision for one chat. Secret chats never take ghost

@@ -10,7 +10,11 @@ final class RafGramFeatureListViewController: UITableViewController {
     private var lang: RafGramSettingsLanguage { RafGramStore.shared.settingsLanguage }
     private func t(_ ar: String, _ en: String) -> String { lang == .ar ? ar : en }
 
-    private var rows: [RafGramSettingsViewController.PageRow] {
+    /// Built once: kind never changes, and cellForRow/numberOfRows read
+    /// this per cell — rebuilding the array each access taxed scrolling.
+    private let rows: [RafGramSettingsViewController.PageRow]
+
+    private static func makeRows(for kind: Kind) -> [RafGramSettingsViewController.PageRow] {
         switch kind {
         case .ghost:
             return [
@@ -52,10 +56,11 @@ final class RafGramFeatureListViewController: UITableViewController {
 
     init(kind: Kind) {
         self.kind = kind
+        self.rows = Self.makeRows(for: kind)
         super.init(style: .insetGrouped)
         switch kind {
         case .ghost: title = "وضع الشبح"
-        case .vault: title = "الخزنة"
+        case .vault: title = "الحفظ"
         case .appearance: title = "المظهر"
         case .tools: title = "الأدوات"
         case .accounts: title = "الحسابات"
@@ -146,7 +151,7 @@ final class RafGramFeatureListViewController: UITableViewController {
             cell.textLabel?.text = t("إضافة حساب", "Add account")
             cell.accessoryType = .disclosureIndicator
         case .wipe:
-            cell.textLabel?.text = t("مسح الخزنة", "Clear vault")
+            cell.textLabel?.text = t("مسح الحفظ", "Clear vault")
             cell.textLabel?.textColor = .systemRed
         }
         return cell
@@ -178,7 +183,7 @@ final class RafGramFeatureListViewController: UITableViewController {
         switch rows[indexPath.row] {
         case .feature, .wipe:
             if case .wipe = rows[indexPath.row] {
-                RafGramBiometricGate.run(reason: "مسح الخزنة") {
+                RafGramBiometricGate.run(reason: "مسح الحفظ") {
                     RafGramStore.shared.wipeArchive()
                 }
             }
@@ -423,7 +428,7 @@ final class RafGramDecoyPINViewController: UITableViewController {
     }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let alert = UIAlertController(title: "رمز وهمي", message: "يفتح خزنة فارغة", preferredStyle: .alert)
+        let alert = UIAlertController(title: "رمز وهمي", message: "يفتح حفظاً فارغاً", preferredStyle: .alert)
         alert.addTextField { $0.isSecureTextEntry = true; $0.keyboardType = .numberPad }
         alert.addAction(UIAlertAction(title: "حفظ", style: .default) { _ in
             RafGramWave3.setDecoyPIN(alert.textFields?.first?.text ?? "", accountKey: RafGramStore.shared.accountKey)

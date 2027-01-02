@@ -32,15 +32,31 @@ public enum RafGramTranslate {
     public static var localTranslator: (([String], String, String, @escaping ([String]?) -> Void) -> Void)?
     public static var allowsTelegramServerFallback = false
 
+    /// Cached prefs: prefs() is the default argument of shouldTranslate
+    /// and runs per message/chat-open, so it must not JSON-decode from
+    /// UserDefaults every call. setPrefs is the only writer.
+    private static var cachedPrefs: RafGramTranslatePrefs?
+
     public static func prefs() -> RafGramTranslatePrefs {
-        guard let data = RafGramDefaults.shared.data(forKey: "rafgram.translate.prefs"),
-              let decoded = try? JSONDecoder().decode(RafGramTranslatePrefs.self, from: data) else {
-            return RafGramTranslatePrefs()
+        lock.lock()
+        if let cachedPrefs {
+            lock.unlock()
+            return cachedPrefs
         }
+        lock.unlock()
+        let decoded: RafGramTranslatePrefs
+        if let data = RafGramDefaults.shared.data(forKey: "rafgram.translate.prefs"),
+           let value = try? JSONDecoder().decode(RafGramTranslatePrefs.self, from: data) {
+            decoded = value
+        } else {
+            decoded = RafGramTranslatePrefs()
+        }
+        lock.lock(); cachedPrefs = decoded; lock.unlock()
         return decoded
     }
 
     public static func setPrefs(_ prefs: RafGramTranslatePrefs) {
+        lock.lock(); cachedPrefs = prefs; lock.unlock()
         if let data = try? JSONEncoder().encode(prefs) {
             RafGramDefaults.shared.set(data, forKey: "rafgram.translate.prefs")
         }
@@ -118,13 +134,22 @@ public enum RafGramTranslate {
         guard let sealed = try? Data(contentsOf: cacheURL(key)),
               let opened = open(sealed) else { return nil }
         let value = String(data: opened, encoding: .utf8)
-        if let value { lock.lock(); memory[key] = value; lock.unlock() }
+        if let value {
+            lock.lock()
+            if memory.count >= 1000, memory[key] == nil { memory.removeAll() }
+            memory[key] = value
+            lock.unlock()
+        }
         return value
     }
 
     public static func store(text: String, translated: String, from: String, to: String, iraqi: Bool) {
         let key = cacheKey(text: text, from: from, to: to, iraqi: iraqi)
-        lock.lock(); memory[key] = translated; lock.unlock()
+        lock.lock()
+        // Bound memory: the on-disk cache still holds evicted entries.
+        if memory.count >= 1000, memory[key] == nil { memory.removeAll() }
+        memory[key] = translated
+        lock.unlock()
         if let sealed = seal(Data(translated.utf8)) {
             try? sealed.write(to: cacheURL(key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
