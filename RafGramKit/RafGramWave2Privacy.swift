@@ -105,15 +105,19 @@ public enum RafGramWave2 {
             return cached
         }
         let file = setsFile(accountPeerId: accountPeerId)
-        let fileExists = FileManager.default.fileExists(atPath: file.path)
-        guard let key = setsKey(accountPeerId: accountPeerId) else {
-            return nil
-        }
-        if !fileExists {
+        // No file = nothing was ever locked/hidden: an empty set needs no
+        // Keychain. Checking the key first made a Keychain failure (free
+        // signing / re-signing) turn an empty account "unreadable", and
+        // the navigation gate then blocked every chat (device report
+        // 2027-01-02: v0.3.6, no chat opens on tap).
+        if !FileManager.default.fileExists(atPath: file.path) {
             let empty = PrivacySets()
             cache[accountPeerId] = empty
             cacheReady.insert(accountPeerId)
             return empty
+        }
+        guard let key = setsKey(accountPeerId: accountPeerId) else {
+            return nil
         }
         guard let sealed = try? Data(contentsOf: file),
               let box = try? AES.GCM.SealedBox(combined: sealed),
@@ -269,15 +273,29 @@ public enum RafGramWave2 {
         let lockOn = isEnabled(.chatLock, accountPeerId: accountPeerId)
         let hiddenOn = isEnabled(.hiddenChats, accountPeerId: accountPeerId)
         guard lockOn || hiddenOn else { return false }
+        // A live unlock session opens the chat, full stop. Checking the
+        // sets first made successful authentication loop forever when
+        // the sets were unreadable: auth -> markUnlocked -> re-navigate
+        // -> needsAuthentication true again (v0.3.6 device report).
+        lock.lock()
+        let sessionLive = sessionActive(unlockedUntil, peerId: peerId, accountPeerId: accountPeerId)
+            || sessionActive(revealedUntil, peerId: peerId, accountPeerId: accountPeerId)
+            || (revealAllUntil[accountPeerId] ?? .distantPast) > Date()
+        lock.unlock()
+        if sessionLive { return false }
+        // No way to authenticate = no gate. Returning true here trapped
+        // every chat silently: authenticate() completed false at once
+        // and the tap did nothing, contradicting the doc above.
+        guard canAuthenticate || hasFallbackPIN else { return false }
         lock.lock()
         let loaded = loadSetsLocked(accountPeerId: accountPeerId)
         lock.unlock()
-        // Fail closed: if the sets cannot be read, any chat open asks
-        // for authentication while lock/hidden are enabled.
-        guard let sets = loaded else { return canAuthenticate || hasFallbackPIN }
+        // Fail closed once: unreadable sets ask for authentication, and
+        // recoverAfterAuthentication (called on success) quarantines
+        // the unreadable file so the next open is normal, not a loop.
+        guard let sets = loaded else { return true }
         guard (lockOn && sets.locked.contains(peerId))
             || (hiddenOn && sets.hidden.contains(peerId)) else { return false }
-        guard canAuthenticate || hasFallbackPIN else { return true }
         lock.lock(); defer { lock.unlock() }
         if lockOn, sets.locked.contains(peerId),
            !sessionActive(unlockedUntil, peerId: peerId, accountPeerId: accountPeerId) {
@@ -291,6 +309,25 @@ public enum RafGramWave2 {
             return true
         }
         return false
+    }
+
+    /// Called after a successful gate authentication. If the privacy
+    /// sets still cannot be read (key changed by re-signing, corrupt
+    /// file), quarantine the file and seed an empty set: the successful
+    /// authentication is the authorization, and without this every
+    /// chat open would demand authentication forever. Readable sets
+    /// are left untouched.
+    public static func recoverAfterAuthentication(accountPeerId: Int64) {
+        lock.lock(); defer { lock.unlock() }
+        guard loadSetsLocked(accountPeerId: accountPeerId) == nil else { return }
+        let file = setsFile(accountPeerId: accountPeerId)
+        if FileManager.default.fileExists(atPath: file.path) {
+            let stamp = Int(Date().timeIntervalSince1970)
+            let quarantine = file.appendingPathExtension("corrupt-\(stamp)")
+            try? FileManager.default.moveItem(at: file, to: quarantine)
+        }
+        cache[accountPeerId] = PrivacySets()
+        cacheReady.insert(accountPeerId)
     }
 
     /// True when hidden chats / chat lock may be enabled: device auth or

@@ -63,3 +63,6 @@ Status and honest limits: docs/WAVE2_AR.md.
 - 0033 all-accounts badge, settings share link, save to Files, jump
   to first message, race after waiting-for-network
 - 0034 outgoing text options, voice translation, second timestamps
+- 0035 chat-open gate recovery: unreadable privacy sets quarantine
+  after successful authentication instead of looping forever; unread
+  scan and keyword rules leave the per-rebuild/per-message hot paths

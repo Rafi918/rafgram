@@ -1,0 +1,62 @@
+diff --git a/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift b/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift
+index bd1faebd03..c64e4397eb 100644
+--- a/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift
+@@ -1082,7 +1082,9 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
+             result = leading + pinned + rest + trailing
+         }
+     }
+-    if case .chatList = mode {
++    // Only pay the unread scan + notification-center IPC when the
++    // reminder is actually on; this runs on every entries rebuild.
++    if case .chatList = mode, RafGramStore.shared.isOn(.unreadReminder, accountPeerId: accountPeerId.toInt64()) {
+         let unread = result.reduce(0) { count, entry in
+             if case let .PeerEntry(data) = entry, let readState = data.readState, readState.count > 0 || readState.markedUnread {
+                 return count + 1
+diff --git a/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift b/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
+index 7e1baa597b..90f8bbb17b 100644
+--- a/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
++++ b/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
+@@ -169,6 +169,10 @@ func chatHistoryEntriesForView(
+         }
+     }
+     
++    // Keyword rules once per transition, not per message on the main
++    // queue (chat-open saturation, v0.3.6 device report).
++    let rafGramKeywordRules: [RafGramWave3.KeywordRule] = RafGramStore.shared.isOn(.keywordFilters, accountPeerId: context.account.peerId.toInt64())
++        ? RafGramWave3.keywordRules(accountKey: "\(context.account.peerId.toInt64())") : []
+     var count = 0
+     loop: for entry in view.entries {
+         var message = entry.message.withAppliedEphemeralReplacementMessage()
+@@ -183,12 +187,10 @@ func chatHistoryEntriesForView(
+             continue
+         }
+         // RafGram keyword filters: hide matching messages locally.
+-        if RafGramStore.shared.isOn(.keywordFilters, accountPeerId: context.account.peerId.toInt64()),
+-           message.id.peerId.namespace != Namespaces.Peer.SecretChat {
+-            let rules = RafGramWave3.keywordRules(accountKey: "\(context.account.peerId.toInt64())")
+-            if RafGramWave3.decide(text: message.text, rules: rules) == .hide {
+-                continue loop
+-            }
++        if !rafGramKeywordRules.isEmpty,
++           message.id.peerId.namespace != Namespaces.Peer.SecretChat,
++           RafGramWave3.decide(text: message.text, rules: rafGramKeywordRules) == .hide {
++            continue loop
+         }
+         
+         if case let .replyThread(replyThreadMessage) = location, replyThreadMessage.isForumPost {
+diff --git a/submodules/TelegramUI/Sources/NavigateToChatController.swift b/submodules/TelegramUI/Sources/NavigateToChatController.swift
+index 5a7d32e5ad..6d0e5279cf 100644
+--- a/submodules/TelegramUI/Sources/NavigateToChatController.swift
++++ b/submodules/TelegramUI/Sources/NavigateToChatController.swift
+@@ -37,6 +37,10 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
+        RafGramWave2.needsAuthentication(peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId) {
+         RafGramWave2.authenticate(reason: "فتح محادثة مقفلة أو مخفية") { ok in
+             if ok {
++                // Quarantine unreadable privacy sets now, or the
++                // re-navigation below demands authentication forever
++                // and no chat ever opens (v0.3.6 device report).
++                RafGramWave2.recoverAfterAuthentication(accountPeerId: rafGramAccountPeerId)
+                 RafGramWave2.markUnlocked(peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId)
+                 navigateToChatControllerImpl(params)
+             }
