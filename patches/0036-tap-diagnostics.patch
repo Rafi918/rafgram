@@ -1,0 +1,253 @@
+diff --git a/submodules/ChatListUI/Sources/Node/ChatListItem.swift b/submodules/ChatListUI/Sources/Node/ChatListItem.swift
+--- a/submodules/ChatListUI/Sources/Node/ChatListItem.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListItem.swift
+@@ -10,6 +10,7 @@
+ import AvatarNode
+ import TelegramStringFormatting
+ import AccountContext
++import RafGramKit
+ import PeerOnlineMarkerNode
+ import LocalizedPeerData
+ import PeerPresenceStatusManager
+@@ -703,6 +704,7 @@
+ 
+     /// What a tap on the row does (`selected(listView:)`, which needs no list): chat list v2 runs it for its hosted rows.
+     public func activate() {
++        RafGramTapDiagnostics.log("list.activate")
+         if let peerSelection = self.peerSelection {
+             if case let .peer(peerData) = self.content, let chatPeer = peerData.peer.peers[peerData.peer.peerId] {
+                 if peerSelection.isEnabled {
+diff --git a/submodules/ChatListUI/Sources/ChatListController.swift b/submodules/ChatListUI/Sources/ChatListController.swift
+--- a/submodules/ChatListUI/Sources/ChatListController.swift
++++ b/submodules/ChatListUI/Sources/ChatListController.swift
+@@ -1239,11 +1239,14 @@
+             let _ = interceptPeerSelection(parentPeerId, nil, nil)
+         }
+         self.chatListDisplayNode.mainContainerNode.peerSelected = { [weak self] peer, threadId, animated, activateInput, promoInfo in
++            RafGramTapDiagnostics.log("list.peerSelected")
+             Task { @MainActor [weak self] in
+                 guard let self else {
++                    RafGramTapDiagnostics.log("list.peerSelected", "dropped")
+                     return
+                 }
+                 if self.interceptsSelection(peer: peer, threadId: threadId, messageId: nil, isListRow: true) {
++                    RafGramTapDiagnostics.log("list.peerSelected", "intercepted")
+                     self.chatListDisplayNode.mainContainerNode.currentItemNode.clearHighlightAnimated(true)
+                     return
+                 }
+@@ -1263,11 +1266,14 @@
+                 )
+                 |> deliverOnMainQueue).start(next: { [weak self] cachedPeerData, forumSourcePeer in
+                     guard let self else {
++                        RafGramTapDiagnostics.log("list.cachedData", "dropped")
+                         return
+                     }
+                     guard let navigationController = self.navigationController as? NavigationController else {
++                        RafGramTapDiagnostics.log("list.cachedData", "no-nav")
+                         return
+                     }
++                    RafGramTapDiagnostics.log("list.cachedData", "nav-ok")
+                     
+                     var peer = peer
+                     var threadId = threadId
+@@ -1816,6 +1822,7 @@
+                         } else if let location = location {
+                             source = .location(ChatListContextLocationContentSource(controller: strongSelf, location: location))
+                         } else {
++                            RafGramTapDiagnostics.log("list.preview")
+                             let chatController = strongSelf.context.sharedContext.makeChatController(context: strongSelf.context, chatLocation: .peer(id: peer.peerId), subject: nil, botStart: nil, mode: .standard(.previewing), params: nil)
+                             chatController.customNavigationController = strongSelf.navigationController as? NavigationController
+                             chatController.canReadHistory.set(false)
+diff --git a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenRowActions.swift b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenRowActions.swift
+--- a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenRowActions.swift
++++ b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenRowActions.swift
+@@ -6,6 +6,7 @@
+ import TelegramPresentationData
+ import TelegramNotices
+ import AccountContext
++import RafGramKit
+ import ChatListUI
+ import UndoUI
+ import PresentationDataUtils
+@@ -39,11 +40,14 @@
+             self.push(self.context.sharedContext.makeCommunityViewScreen(context: self.context, communityId: communityId, mode: .sheet))
+         }
+         host.peerSelected = { [weak self] peer, threadId, animated, activateInput, promoInfo in
++            RafGramTapDiagnostics.log("listv2.peerSelected")
+             Task { @MainActor [weak self] in
+                 guard let self else {
++                    RafGramTapDiagnostics.log("listv2.peerSelected", "dropped")
+                     return
+                 }
+                 if self.interceptsSelection(peer: peer, threadId: threadId, messageId: nil, isListRow: true) {
++                    RafGramTapDiagnostics.log("listv2.peerSelected", "intercepted")
+                     self.clearRowHighlight()
+                     return
+                 }
+@@ -63,11 +67,14 @@
+                 )
+                 |> deliverOnMainQueue).start(next: { [weak self] cachedPeerData, forumSourcePeer in
+                     guard let self else {
++                        RafGramTapDiagnostics.log("listv2.cachedData", "dropped")
+                         return
+                     }
+                     guard let navigationController = self.navigationController as? NavigationController else {
++                        RafGramTapDiagnostics.log("listv2.cachedData", "no-nav")
+                         return
+                     }
++                    RafGramTapDiagnostics.log("listv2.cachedData", "nav-ok")
+                     
+                     var peer = peer
+                     var threadId = threadId
+@@ -366,6 +373,7 @@
+                         } else if let location = location {
+                             source = .location(ChatListV2ContextLocationContentSource(controller: strongSelf, location: location))
+                         } else {
++                            RafGramTapDiagnostics.log("listv2.preview")
+                             let chatController = strongSelf.context.sharedContext.makeChatController(context: strongSelf.context, chatLocation: .peer(id: peer.peerId), subject: nil, botStart: nil, mode: .standard(.previewing), params: nil)
+                             chatController.customNavigationController = strongSelf.navigationController as? NavigationController
+                             chatController.canReadHistory.set(false)
+diff --git a/submodules/TelegramUI/Sources/NavigateToChatController.swift b/submodules/TelegramUI/Sources/NavigateToChatController.swift
+--- a/submodules/TelegramUI/Sources/NavigateToChatController.swift
++++ b/submodules/TelegramUI/Sources/NavigateToChatController.swift
+@@ -23,6 +23,7 @@
+ import RafGramKit
+ 
+ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {
++    RafGramTapDiagnostics.log("nav.enter")
+     // RafGram chat lock / hidden chats: normal navigation into a locked or
+     // hidden chat authenticates with the device first (5-minute session,
+     // cleared on background). Direct makeChatController callers and previews
+@@ -35,6 +36,7 @@
+     if let rafGramPeerId = params.chatLocation.asChatLocation.peerId?.toInt64(),
+        (RafGramWave2.isEnabled(.chatLock, accountPeerId: rafGramAccountPeerId) || RafGramWave2.isEnabled(.hiddenChats, accountPeerId: rafGramAccountPeerId)),
+        RafGramWave2.needsAuthentication(peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId) {
++        RafGramTapDiagnostics.log("nav.gate", "auth")
+         RafGramWave2.authenticate(reason: "فتح محادثة مقفلة أو مخفية") { ok in
+             if ok {
+                 // Quarantine unreadable privacy sets now, or the
+@@ -99,6 +101,7 @@
+         viewForumAsMessages |> take(1),
+         requiresAgeVerification
+     ).start(next: { viewForumAsMessages, requiresAgeVerification in
++        RafGramTapDiagnostics.log("nav.precheck", requiresAgeVerification ? "age" : "ok")
+         if requiresAgeVerification, let parentController = params.navigationController.viewControllers.last as? ViewController {
+             presentAgeVerification(context: params.context, parentController: parentController, completion: {
+                 navigateToChatControllerImpl(params.withSkipAgeVerification(true))
+@@ -321,6 +324,7 @@
+             }
+         }
+         if !found {
++            RafGramTapDiagnostics.log("nav.create")
+             let controller: ChatControllerImpl
+             if let chatController = params.chatController as? ChatControllerImpl {
+                 controller = chatController
+@@ -378,12 +382,15 @@
+                 resolvedKeepStack = false
+             }
+             if resolvedKeepStack {
++                RafGramTapDiagnostics.log("nav.push", "keep-stack")
+                 if let pushController = params.pushController {
+                     pushController(controller, params.animated, {
++                        RafGramTapDiagnostics.log("nav.push", "done")
+                         params.completion(controller)
+                     })
+                 } else {
+                     params.navigationController.pushViewController(controller, animated: params.animated, completion: {
++                        RafGramTapDiagnostics.log("nav.push", "done")
+                         params.completion(controller)
+                     })
+                 }
+@@ -417,17 +424,23 @@
+                     }
+                 })
+                 if viewControllers.isEmpty {
++                    RafGramTapDiagnostics.log("nav.push", "replace-root")
+                     params.navigationController.replaceAllButRootController(controller, animated: params.animated, animationOptions: params.options, completion: {
++                        RafGramTapDiagnostics.log("nav.push", "done")
+                         params.completion(controller)
+                     })
+                 } else {
+                     if params.useBackAnimation {
++                        RafGramTapDiagnostics.log("nav.push", "replace-back")
+                         params.navigationController.viewControllers = [controller] + params.navigationController.viewControllers
+                         params.navigationController.replaceControllers(controllers: viewControllers + [controller], animated: params.animated, options: params.options, completion: {
++                            RafGramTapDiagnostics.log("nav.push", "done")
+                             params.completion(controller)
+                         })
+                     } else {
++                        RafGramTapDiagnostics.log("nav.push", "replace-and-push kept=\(viewControllers.count) animated=\(params.animated)")
+                         params.navigationController.replaceControllersAndPush(controllers: viewControllers, controller: controller, animated: params.animated, options: params.options, completion: {
++                            RafGramTapDiagnostics.log("nav.push", "done")
+                             params.completion(controller)
+                         })
+                     }
+diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
+--- a/submodules/TelegramUI/Sources/ChatController.swift
++++ b/submodules/TelegramUI/Sources/ChatController.swift
+@@ -16,6 +16,7 @@
+ import TextFormat
+ import TelegramBaseController
+ import AccountContext
++import RafGramKit
+ import WalletContext
+ import GiftViewScreen
+ import TelegramStringFormatting
+@@ -839,6 +840,11 @@
+         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
+         
+         self.ready.set(.never())
++        if case .standard(.previewing) = mode {
++            RafGramTapDiagnostics.log("chat.init", "preview")
++        } else {
++            RafGramTapDiagnostics.log("chat.init", "default")
++        }
+ 
+         // The node's one stats callback belongs to its owner: a chat showing an outside wallpaper (several can share it)
+         // reads its stats when it needs them instead.
+@@ -7579,6 +7585,7 @@
+     }
+     
+     override public func loadDisplayNode() {
++        RafGramTapDiagnostics.log("chat.loadDisplayNode")
+         self.loadDisplayNodeImpl()
+         self.galleryPresentationContext.view = self.view
+         self.galleryPresentationContext.controllersUpdated = { [weak self] _ in
+@@ -7772,6 +7779,7 @@
+         self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: true)
+         
+         self.didAppear = true
++        RafGramTapDiagnostics.log("chat.didAppear")
+         
+         if self.companionEventsDisposable == nil {
+             self.startCompanionEvents()
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
+@@ -195,6 +195,7 @@
+                 }
+                 
+                 self.contentDataReady.set(true)
++                RafGramTapDiagnostics.log("chat.contentReady")
+                 
+                 contentData.onUpdated = { [weak self, weak contentData] previousState in
+                     guard let self, let contentData, self.contentData === contentData else {
+@@ -664,12 +665,17 @@
+             self.presentationReady.get()
+         ])
+         |> map { values in
+-            return !values.contains(where: { !$0 })
++            let ready = !values.contains(where: { !$0 })
++            if !ready {
++                RafGramTapDiagnostics.log("chat.ready.wait", "content=\(values[0]) wallpaper=\(values[1]) presentation=\(values[2])")
++            }
++            return ready
+         }
+         |> filter { $0 }
+         |> take(1)
+         |> distinctUntilChanged
+         |> beforeNext { value in
++            RafGramTapDiagnostics.log("chat.ready")
+             if measure_isFirstTime {
+                 measure_isFirstTime = false
+                 #if DEBUG

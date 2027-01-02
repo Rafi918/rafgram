@@ -615,15 +615,17 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
         tableView.reloadData()
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { 3 }
+    override func numberOfSections(in tableView: UITableView) -> Int { 4 }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        ["الحالة الآن", "آخر إجراء", "تفاصيل تقنية"].indices.contains(section) ? ["الحالة الآن", "آخر إجراء", "تفاصيل تقنية"][section] : nil
+        ["الحالة الآن", "آخر إجراء", "تفاصيل تقنية", "مسار فتح المحادثة"].indices.contains(section) ? ["الحالة الآن", "آخر إجراء", "تفاصيل تقنية", "مسار فتح المحادثة"][section] : nil
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        section == 2 ? "هذه التفاصيل للتشخيص فقط، ولا تحتاجها بالاستعمال اليومي." : nil
+        if section == 2 { return "هذه التفاصيل للتشخيص فقط، ولا تحتاجها بالاستعمال اليومي." }
+        if section == 3 { return "يسجّل خطوات اللمس فقط. بلا أسماء وبلا نص الرسائل. مطفأ افتراضياً." }
+        return nil
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        [1, 1, 7].indices.contains(section) ? [1, 1, 7][section] : 0
+        [1, 1, 7, 1].indices.contains(section) ? [1, 1, 7, 1][section] : 0
     }
 
     private var activeEntry: RafGramProxyEntry? {
@@ -701,11 +703,27 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
             }
             cell.accessibilityLabel = [cell.textLabel?.text, cell.detailTextLabel?.text].compactMap { $0 }.joined(separator: "، ")
         }
+        if indexPath.section == 3 {
+            cell.textLabel?.font = .preferredFont(forTextStyle: .body)
+            cell.detailTextLabel?.font = .preferredFont(forTextStyle: .subheadline)
+            cell.detailTextLabel?.textColor = .secondaryLabel
+            cell.textLabel?.text = "تسجيل مسار اللمس"
+            cell.detailTextLabel?.text = RafGramTapDiagnostics.isEnabled ? "يعمل الآن — Console: me.devrafi.rafgram / tap" : "مطفأ"
+            cell.selectionStyle = .default
+            cell.accessoryType = RafGramTapDiagnostics.isEnabled ? .checkmark : .none
+            cell.accessibilityLabel = [cell.textLabel?.text, cell.detailTextLabel?.text].compactMap { $0 }.joined(separator: "، ")
+        }
         return cell
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        if indexPath.section == 3 {
+            RafGramTapDiagnostics.isEnabled.toggle()
+            RafGramTapDiagnostics.log("diagnostics.tap", RafGramTapDiagnostics.isEnabled ? "on" : "off")
+            tableView.reloadData()
+            return
+        }
         guard indexPath.section == 2 else { return }
         if indexPath.row == 0 {
             RafGramProxyPool.shared.checkAll { [weak self] in self?.tableView.reloadData() }
