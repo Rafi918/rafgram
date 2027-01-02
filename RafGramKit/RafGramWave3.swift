@@ -41,9 +41,15 @@ public enum RafGramWave3 {
     private static func defaultsKey(_ name: String, accountKey: String) -> String {
         "rafgram.w3.\(name).\(accountKey)"
     }
+    private static var keywordCache: [String: [KeywordRule]] = [:]
+    private static let keywordCacheLock = NSLock()
     public static func keywordRules(accountKey: String) -> [KeywordRule] {
-        guard let data = RafGramDefaults.shared.data(forKey: defaultsKey("keywords", accountKey: accountKey)),
-              let rules = try? JSONDecoder().decode([KeywordRule].self, from: data) else { return [] }
+        keywordCacheLock.lock(); let cached = keywordCache[accountKey]; keywordCacheLock.unlock()
+        if let cached { return cached }
+        let rules: [KeywordRule]
+        if let data = RafGramDefaults.shared.data(forKey: defaultsKey("keywords", accountKey: accountKey)),
+           let decoded = try? JSONDecoder().decode([KeywordRule].self, from: data) { rules = decoded } else { rules = [] }
+        keywordCacheLock.lock(); keywordCache[accountKey] = rules; keywordCacheLock.unlock()
         return rules
     }
     public static func setKeywordRules(_ rules: [KeywordRule], accountKey: String) {
@@ -51,6 +57,7 @@ public enum RafGramWave3 {
         if let data = try? JSONEncoder().encode(capped) {
             RafGramDefaults.shared.set(data, forKey: defaultsKey("keywords", accountKey: accountKey))
         }
+        keywordCacheLock.lock(); keywordCache[accountKey] = capped; keywordCacheLock.unlock()
     }
 
     // MARK: Streamer mode masking

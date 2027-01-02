@@ -87,29 +87,6 @@ index 47ee768b..89859802 100644
          return .single(readState)
      }
      if peerId.namespace == Namespaces.Peer.SecretChat {
-diff --git a/submodules/TelegramCore/Sources/State/TypingDraftStop.swift b/submodules/TelegramCore/Sources/State/TypingDraftStop.swift
-index 93099d2f..6945ccbc 100644
---- a/submodules/TelegramCore/Sources/State/TypingDraftStop.swift
-+++ b/submodules/TelegramCore/Sources/State/TypingDraftStop.swift
-@@ -2,6 +2,7 @@ import Foundation
- import Postbox
- import SwiftSignalKit
- internal import TelegramApi
-+import RafGramKit
- 
- /// How long after a draft ends with its author's message an update of it still counts as late: update dates are whole
- /// server seconds, so an update sent just before the message can be dated a second later. A bot reusing the id for its
-@@ -127,6 +128,10 @@ func _internal_stopIncomingTypingDraft(postbox: Postbox, network: Network, peerI
-         if topMessageId != nil {
-             flags |= 1 << 0
-         }
-+        // RafGram ghost typing: keep the local stop, never tell the server.
-+        if RafGramStore.shared.isGhostOn(.ghostTyping, accountPeerId: Int64(RafGramStore.shared.accountKey) ?? 0, peerId: peerId.toInt64(), isSecretChat: peerId.namespace == Namespaces.Peer.SecretChat) {
-+            return .complete()
-+        }
-         return network.request(Api.functions.messages.setTyping(flags: flags, peer: inputPeer, topMsgId: topMessageId, action: .sendMessageStopDraftAction(.init(randomId: randomId))))
-         |> `catch` { _ -> Signal<Api.Bool, NoError> in
-             return .single(.boolFalse)
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkAllChatsAsRead.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkAllChatsAsRead.swift
 index f416c94c..ea4375f5 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkAllChatsAsRead.swift

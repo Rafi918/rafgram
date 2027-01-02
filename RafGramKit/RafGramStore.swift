@@ -284,7 +284,7 @@ public enum RafGramFeature: String, CaseIterable {
 
     /// Safe defaults only. Ghost, anti-delete, view-once, restricted
     /// save and sponsored hiding stay OFF until the user opts in.
-    public var defaultOn: Bool { [.proxyWatchdog, .stripExif, .cleanLinks, .biometricVault].contains(self) }
+    public var defaultOn: Bool { [.proxyWatchdog, .keepDeleted, .keepEdited, .biometricVault].contains(self) }
     /// Risky = enabling shows the Telegram-terms warning. Hidden chats
     /// and chat lock are purely local (audit 2027-01-02) and must not
     /// scare the user with a terms warning that does not apply.

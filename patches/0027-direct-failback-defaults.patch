@@ -25,20 +25,22 @@ diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/
 index d9e93878..14a39f4d 100644
 --- a/submodules/TelegramCore/Sources/Network/Network.swift
 +++ b/submodules/TelegramCore/Sources/Network/Network.swift
-@@ -1108,6 +1108,17 @@ public final class Network: NSObject {
+@@ -1108,6 +1108,19 @@ public final class Network: NSObject {
                  break
              }
          })
 +        RafGramProxyPool.shared.probeDirect = { [weak network] completion in
 +            guard let network else { completion(nil); return }
 +            let started = Date()
-+            let disposable = MTProxyConnectivity.probeDatacenter(with: network.context, datacenterId: network.datacenterId, timeout: 8.0).start(next: { value in
++            var retained: Disposable?
++            retained = MTProxyConnectivity.probeDatacenter(with: network.context, datacenterId: network.datacenterId, timeout: 8.0).start(next: { value in
 +                let ok = (value as? NSNumber)?.boolValue ?? false
 +                completion(ok ? Date().timeIntervalSince(started) * 1000.0 : nil)
++                retained = nil
 +            }, error: { _ in
 +                completion(nil)
-+            }, completed: {})
-+            let _ = disposable
++                retained = nil
++            }, completed: { retained = nil })
 +        }
          RafGramProxyWatchdog.shared.start()
      }
