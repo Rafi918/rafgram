@@ -427,6 +427,7 @@ public final class RafGramWave2PrivacyViewController: UITableViewController {
     public override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
+        RafGramAccessibility.prepare(self)
     }
 
     public override func viewDidAppear(_ animated: Bool) {

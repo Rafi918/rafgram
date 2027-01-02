@@ -57,6 +57,7 @@ private final class RafGramEditedHistoryViewController: UITableViewController {
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "version")
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 90
+        RafGramAccessibility.prepare(self)
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close, target: self, action: #selector(close))
         // Targeted decrypt of this message's versions only, off-main.

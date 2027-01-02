@@ -5,14 +5,18 @@ public struct RafGramAccountRow: Equatable {
     public var recordId: Int64
     public var title: String
     public var username: String
+    public var phone: String
+    public var initials: String
     public var unread: Int32
     public var isPrimary: Bool
     public var sleeping: Bool
 
-    public init(recordId: Int64, title: String, username: String, unread: Int32, isPrimary: Bool, sleeping: Bool) {
+    public init(recordId: Int64, title: String, username: String, phone: String = "", initials: String = "", unread: Int32, isPrimary: Bool, sleeping: Bool) {
         self.recordId = recordId
         self.title = title
         self.username = username
+        self.phone = phone
+        self.initials = initials
         self.unread = unread
         self.isPrimary = isPrimary
         self.sleeping = sleeping
@@ -26,6 +30,12 @@ public enum RafGramAccountsBridge {
     public static var switchTo: ((Int64) -> Void)?
     public static var setSleeping: ((Int64, Bool) -> Void)?
     public static var refresh: ((@escaping () -> Void) -> Void)?
+    /// Opens Telegram's own add-account flow, which already offers QR login.
+    public static var beginQRLogin: (() -> Void)?
+    /// Wakes every sleeping account so an incoming call can ring.
+    public static var wakeSleepingForCall: (() -> Void)?
+    /// Loads a cached profile photo. The host fills this from Telegram media.
+    public static var loadAvatar: ((Int64, @escaping (Data?) -> Void) -> Void)?
     public static var snapshot: [RafGramAccountRow] = []
 
     private static let sleepKey = "rafgram.accounts.sleeping"

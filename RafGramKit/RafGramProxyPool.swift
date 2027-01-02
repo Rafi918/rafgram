@@ -58,8 +58,7 @@ public struct RafGramProxyEntry: Codable, Identifiable, Equatable {
     }
     public var isCircuitOpen: Bool { consecutiveFailures >= 3 }
     public var score: Double {
-        // Lower is better: latency plus failure penalty.
-        (ewmaMs ?? 1500) + Double(consecutiveFailures) * 800
+        RafGramConnectionHealth.score(handshakeMs: ewmaMs, consecutiveFailures: consecutiveFailures)
     }
 }
 
@@ -318,6 +317,42 @@ public final class RafGramProxyPool {
                     activate?(nil)
                     RafGramNotify.post(.rafGramFlagsChanged)
                 }
+            }
+        }
+    }
+
+    /// Race Direct against every saved proxy. Keeps the current path when
+    /// it already succeeded recently and is not behind the winner.
+    public func raceIfNeeded(force: Bool = false, completion: (() -> Void)? = nil) {
+        guard RafGramStore.shared.isOn(.proxyWatchdog) else {
+            completion?()
+            return
+        }
+        let current = entries.first { $0.id == activeId }
+        if !force, let current, !current.isCircuitOpen, let ok = current.lastOkAt, Date().timeIntervalSince(ok) < 600 {
+            completion?()
+            return
+        }
+        checkAll { [weak self] in
+            guard let self else { completion?(); return }
+            let best = self.ranked.first { !$0.isCircuitOpen && $0.ewmaMs != nil }
+            guard let probeDirect = self.probeDirect else {
+                if let best { self.activate?(best); self.activeId = best.id }
+                completion?()
+                return
+            }
+            probeDirect { directMs in
+                let bestMs = best?.ewmaMs
+                if let directMs, bestMs == nil || directMs <= (bestMs ?? directMs) {
+                    self.activeId = nil
+                    self.statusAr = "مباشر بعد سباق الاتصال"
+                    self.activate?(nil)
+                } else if let best {
+                    self.activeId = best.id
+                    self.statusAr = "متصل عبر \(best.maskedLabel) بعد سباق الاتصال"
+                    self.activate?(best)
+                }
+                completion?()
             }
         }
     }

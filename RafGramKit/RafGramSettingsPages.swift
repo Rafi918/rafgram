@@ -66,7 +66,9 @@ final class RafGramFeatureListViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.rowHeight = 52
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 52
+        RafGramAccessibility.prepare(self)
         tableView.backgroundColor = .systemGroupedBackground
         let rtl: UISemanticContentAttribute = lang == .ar ? .forceRightToLeft : .forceLeftToRight
         view.semanticContentAttribute = rtl
@@ -235,7 +237,7 @@ final class RafGramKeywordFiltersViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(addRule))
-        tableView.rowHeight = 52
+        RafGramAccessibility.prepare(self)
     }
     @objc private func addRule() {
         let alert = UIAlertController(title: "كلمة جديدة", message: nil, preferredStyle: .alert)
@@ -283,6 +285,7 @@ final class RafGramBookmarksViewController: UITableViewController {
     private var items: [RafGramWave3.Bookmark] { RafGramWave3.bookmarks(accountKey: RafGramStore.shared.accountKey) }
     init() { super.init(style: .insetGrouped); title = "العلامات" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
     override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); tableView.reloadData() }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { max(items.count, 1) }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -310,6 +313,7 @@ final class RafGramLocalPinsViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(addPin))
+        RafGramAccessibility.prepare(self)
     }
     @objc private func addPin() {
         let alert = UIAlertController(title: "معرّف المحادثة", message: nil, preferredStyle: .alert)
@@ -342,6 +346,7 @@ final class RafGramLocalFoldersViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(addFolder))
+        RafGramAccessibility.prepare(self)
     }
     @objc private func addFolder() {
         let alert = UIAlertController(title: "مجلد جديد", message: nil, preferredStyle: .alert)
@@ -382,6 +387,7 @@ final class RafGramGhostExceptionsViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(add))
+        RafGramAccessibility.prepare(self)
     }
     @objc private func add() {
         let alert = UIAlertController(title: "معرّف المحادثة", message: "تشغيل الشبح أو إطفاؤه لهذه المحادثة فقط", preferredStyle: .alert)
@@ -419,6 +425,7 @@ final class RafGramGhostExceptionsViewController: UITableViewController {
 final class RafGramDecoyPINViewController: UITableViewController {
     init() { super.init(style: .insetGrouped); title = "رمز وهمي" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "d") ?? UITableViewCell(style: .default, reuseIdentifier: "d")
@@ -441,6 +448,7 @@ final class RafGramDecoyPINViewController: UITableViewController {
 final class RafGramFallbackPINViewController: UITableViewController {
     init() { super.init(style: .insetGrouped); title = "رمز احتياطي" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "pin") ?? UITableViewCell(style: .value1, reuseIdentifier: "pin")

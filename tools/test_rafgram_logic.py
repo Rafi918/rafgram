@@ -111,6 +111,31 @@ def can_sleep(is_primary, awake_count, waking, awake_limit=5):
     return awake_count > 1
 
 
+def health_score(handshake_ms, failures):
+    if failures >= 3:
+        return 1_000_000
+    if handshake_ms is None:
+        return 100_000 + failures * 1_000
+    return handshake_ms + failures * 250
+
+
+def race_skips(force, circuit_open, last_ok_age):
+    if force:
+        return False
+    return (not circuit_open) and last_ok_age is not None and last_ok_age < 600
+
+
+def test_connection_health_and_race():
+    assert health_score(80, 0) < health_score(200, 0)
+    assert health_score(80, 1) > health_score(80, 0)
+    assert health_score(None, 0) > health_score(400, 0)
+    assert health_score(10, 3) == 1_000_000
+    assert race_skips(False, False, 30)
+    assert not race_skips(True, False, 30)
+    assert not race_skips(False, True, 30)
+    assert not race_skips(False, False, None)
+
+
 def test_account_and_proxy_rules():
     assert account_limit(False) == 3
     assert account_limit(True) == 999
@@ -161,4 +186,5 @@ if __name__ == "__main__":
     test_translation_rules()
     test_chat_open_and_deleted_and_translate_gates()
     test_account_and_proxy_rules()
+    test_connection_health_and_race()
     print("LOGIC TESTS PASS")

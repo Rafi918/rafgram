@@ -9,3 +9,10 @@ handling, stuck-sync detection, and a calm Arabic diagnostics screen in
 Settings showing the active path, DC, handshake time and last failover
 reason. MTProto proxies do not carry call media; SOCKS5 UDP is the call
 path and is checked separately. No bundled public proxy list by default.
+
+Handshake score is latency plus a failure penalty; three failures open the
+circuit. At launch, if the watchdog is on and the current path has no recent
+success, Direct and saved proxies race and the faster healthy path wins.
+DNS-over-HTTPS is a diagnostics lookup for the active proxy host only. It
+does not replace Telegram's resolver. The diagnostics screen shows the
+active path, DC, handshake score, last failover, and the DoH result.

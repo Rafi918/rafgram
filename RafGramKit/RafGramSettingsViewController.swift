@@ -149,8 +149,9 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         navigationItem.largeTitleDisplayMode = .always
         navigationController?.navigationBar.prefersLargeTitles = true
         // Title + explanation under every row, so rows size themselves.
-        tableView.rowHeight = 52
+        tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 52
+        RafGramAccessibility.prepare(self)
         if #available(iOS 15.0, *) {
             tableView.sectionHeaderTopPadding = 8
         }
@@ -452,6 +453,10 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             content.secondaryText = nil
         }
         cell.contentConfiguration = content
+        cell.accessibilityLabel = content.text
+        if let hint = content.secondaryText, !hint.isEmpty {
+            cell.accessibilityValue = hint
+        }
         return cell
     }
 
@@ -602,11 +607,28 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
         tableView.estimatedRowHeight = 76
         tableView.sectionHeaderHeight = 36
         tableView.sectionFooterHeight = 28
+        RafGramAccessibility.prepare(self)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         tableView.reloadData()
+    }
+
+    private var dohResult: String = "لم يُفحص بعد"
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if let host = activeEntry?.server {
+            RafGramDoH.resolveA(host) { [weak self] address in
+                DispatchQueue.main.async {
+                    self?.dohResult = address ?? "تعذر الحل"
+                    self?.tableView.reloadData()
+                }
+            }
+        } else {
+            dohResult = "المسار مباشر، لا اسم بروكسي"
+        }
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int { 3 }
@@ -617,10 +639,7 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
         section == 2 ? "هذه التفاصيل للتشخيص فقط، ولا تحتاجها بالاستعمال اليومي." : nil
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        [1, 1, 4].indices.contains(section) ? [1, 1, 4][section] : 0
-    }
-    override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        indexPath.section == 0 ? 132 : 72
+        [1, 1, 7].indices.contains(section) ? [1, 1, 7][section] : 0
     }
 
     private var activeEntry: RafGramProxyEntry? {
@@ -671,18 +690,44 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
             case 0:
                 cell.textLabel?.text = "فحص الاتصال"
                 cell.detailTextLabel?.text = "مصافحة MTProto حقيقية (res_pq)، مو مجرد ping"
+                cell.selectionStyle = .default
             case 1:
                 cell.textLabel?.text = "مركز البيانات"
                 cell.detailTextLabel?.text = RafGramProxyWatchdog.shared.currentPathLabel?() ?? "يظهر هنا عند توفره من الاتصال الحالي (مثل DC4)"
             case 2:
+                cell.textLabel?.text = "درجة المصافحة"
+                if let entry = activeEntry {
+                    cell.detailTextLabel?.text = RafGramConnectionHealth.label(score: entry.score)
+                } else {
+                    cell.detailTextLabel?.text = "المسار مباشر"
+                }
+            case 3:
+                cell.textLabel?.text = "سباق الاتصال"
+                cell.detailTextLabel?.text = "يفحص المباشر والبروكسيات ويختار الأسرع إذا المسار الحالي غير مستقر"
+                cell.selectionStyle = .default
+            case 4:
+                cell.textLabel?.text = "DNS عبر HTTPS"
+                cell.detailTextLabel?.text = dohResult
+            case 5:
                 cell.textLabel?.text = "البروكسيات المحفوظة"
                 cell.detailTextLabel?.text = "\(RafGramProxyPool.shared.entries.count) — الأسرار محفوظة على الجهاز فقط"
             default:
                 cell.textLabel?.text = "بصمة البناء"
                 cell.detailTextLabel?.text = "SHA-256 منشورة مع كل إصدار للتحقق من الملف"
             }
+            cell.accessibilityLabel = [cell.textLabel?.text, cell.detailTextLabel?.text].compactMap { $0 }.joined(separator: "، ")
         }
         return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard indexPath.section == 2 else { return }
+        if indexPath.row == 0 {
+            RafGramProxyPool.shared.checkAll { [weak self] in self?.tableView.reloadData() }
+        } else if indexPath.row == 3 {
+            RafGramProxyPool.shared.raceIfNeeded(force: true) { [weak self] in self?.tableView.reloadData() }
+        }
     }
 }
 
@@ -690,6 +735,7 @@ final class RafGramArchiveViewController: UITableViewController {
     private var entries: [RafGramStore.ArchiveEntry] = []
     init() { super.init(style: .insetGrouped); title = "المحفوظ" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
 
     private var authenticated = false
 
@@ -788,6 +834,7 @@ final class RafGramFontViewController: UITableViewController {
     private var prefs: RafGramFontPrefs { RafGramStore.shared.fontPrefs }
     init() { super.init(style: .insetGrouped); title = "الخط" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
 
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
@@ -889,6 +936,7 @@ final class RafGramFontViewController: UITableViewController {
 final class RafGramProxyPoolViewController: UITableViewController {
     init() { super.init(style: .insetGrouped); title = "البروكسيات" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         section == 0 ? "الحالة" : "بروكسياتي المستوردة"
@@ -949,6 +997,7 @@ final class RafGramWallpaperViewController: UITableViewController, UIImagePicker
     private var prefs: RafGramWallpaperPrefs { RafGramStore.shared.wallpaper() }
     init() { super.init(style: .insetGrouped); title = "الخلفية" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         section == 0 ? "معاينة فورية" : "التحكم"

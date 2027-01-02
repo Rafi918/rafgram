@@ -6,7 +6,9 @@ final class RafGramTranslateSettingsController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.rowHeight = 52
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 52
+        RafGramAccessibility.prepare(self)
         view.semanticContentAttribute = .forceRightToLeft
         tableView.semanticContentAttribute = .forceRightToLeft
     }

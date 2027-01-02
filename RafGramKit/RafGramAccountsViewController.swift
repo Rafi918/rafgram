@@ -6,8 +6,20 @@ final class RafGramAccountsViewController: UITableViewController {
     init() {
         super.init(style: .insetGrouped)
         title = "كل الحسابات"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "دخول QR", style: .plain, target: self, action: #selector(openQR))
+    }
+
+    @objc private func openQR() {
+        RafGramAccountsBridge.beginQRLogin?()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        RafGramAccessibility.prepare(self)
+        navigationItem.rightBarButtonItem?.accessibilityLabel = "دخول برمز QR"
+        navigationItem.rightBarButtonItem?.accessibilityHint = "يفتح شاشة إضافة حساب تيليغرام، وفيها رمز QR"
+    }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -41,13 +53,34 @@ final class RafGramAccountsViewController: UITableViewController {
         }
         let row = rows[indexPath.row]
         cell.textLabel?.text = row.title
+        cell.textLabel?.font = .preferredFont(forTextStyle: .body)
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
         var detail = row.username.isEmpty ? "" : "@\(row.username)"
+        if !row.phone.isEmpty {
+            let phone = RafGramStore.shared.isOn(.streamerMode) ? RafGramWave3.maskedPhone(row.phone) : row.phone
+            detail += (detail.isEmpty ? "" : " · ") + phone
+        }
         if row.unread > 0 {
             detail += (detail.isEmpty ? "" : " · ") + "\(row.unread)"
         }
         if row.sleeping { detail += (detail.isEmpty ? "" : " · ") + "نائم" }
         if row.isPrimary { detail += (detail.isEmpty ? "" : " · ") + "الحالي" }
         cell.detailTextLabel?.text = detail
+        cell.detailTextLabel?.font = .preferredFont(forTextStyle: .subheadline)
+        cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
+        let fallback = RafGramAccountAvatar.image(initials: row.initials.isEmpty ? String(row.title.prefix(1)) : row.initials)
+        cell.imageView?.image = fallback
+        cell.imageView?.isAccessibilityElement = false
+        let peerId = row.recordId
+        RafGramAccountsBridge.loadAvatar?(peerId) { [weak cell] data in
+            guard let data, let image = UIImage(data: data) else { return }
+            DispatchQueue.main.async {
+                cell?.imageView?.image = image
+                cell?.setNeedsLayout()
+            }
+        }
+        cell.accessibilityLabel = [row.title, detail].filter { !$0.isEmpty }.joined(separator: "، ")
+        cell.accessibilityHint = row.isPrimary ? "الحساب الحالي" : "اضغط للتبديل"
         cell.accessoryType = row.isPrimary ? .checkmark : .none
         return cell
     }
