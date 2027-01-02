@@ -1,0 +1,61 @@
+diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/TelegramCore/Sources/Network/Network.swift
+--- a/submodules/TelegramCore/Sources/Network/Network.swift
++++ b/submodules/TelegramCore/Sources/Network/Network.swift
+@@ -1108,6 +1108,35 @@ public final class Network: NSObject {
+                 break
+             }
+         })
++        RafGramProxyPool.shared.probeDirect = { [weak network] completion in
++            guard let network else { completion(nil); return }
++            // Probe Direct, not the active proxy. Restore the proxy even if
++            // the probe fails, and finish the completion only once.
++            let previous = network.context.apiEnvironment.socksProxySettings
++            network.context.updateApiEnvironment { environment in
++                return environment?.withUpdatedSocksProxySettings(nil)
++            }
++            let started = Date()
++            var finished = false
++            var disposable: MTDisposable?
++            let finish: (Double?) -> Void = { value in
++                guard !finished else { return }
++                finished = true
++                disposable?.dispose()
++                network.context.updateApiEnvironment { environment in
++                    return environment?.withUpdatedSocksProxySettings(previous)
++                }
++                completion(value)
++            }
++            disposable = MTProxyConnectivity.probeDatacenter(with: network.context, datacenterId: network.datacenterId, timeout: 8.0).start(next: { value in
++                let ok = (value as? NSNumber)?.boolValue ?? false
++                finish(ok ? Date().timeIntervalSince(started) * 1000.0 : nil)
++            }, error: { _ in
++                finish(nil)
++            }, completed: {
++                finish(nil)
++            })
++        }
+         RafGramProxyWatchdog.shared.start()
+     }
+     
+diff --git a/submodules/AccountUtils/Sources/AccountUtils.swift b/submodules/AccountUtils/Sources/AccountUtils.swift
+--- a/submodules/AccountUtils/Sources/AccountUtils.swift
++++ b/submodules/AccountUtils/Sources/AccountUtils.swift
+@@ -11,11 +11,13 @@ import AccountContext
+ // Account gate is settingsAddAccountLimit / the legacy .addAccount,
+ // both bound to the current account's switch in patch 0008/0012.
+ private var rafGramUnlimitedAccountsOn: Bool {
+-    let defaults = UserDefaults(suiteName: "group.me.devrafi.rafgram") ?? .standard
+-    for (key, value) in defaults.dictionaryRepresentation() {
+-        if key.hasPrefix("rafgram.") && key.hasSuffix(".unlimitedAccounts"),
+-           (value as? NSNumber)?.boolValue == true {
+-            return true
++    let suite = UserDefaults(suiteName: "group.me.devrafi.rafgram")
++    for defaults in [suite, UserDefaults.standard].compactMap({ $0 }) {
++        for (key, value) in defaults.dictionaryRepresentation() {
++            if key.hasPrefix("rafgram.") && key.hasSuffix(".unlimitedAccounts"),
++               (value as? NSNumber)?.boolValue == true {
++                return true
++            }
+         }
+     }
+     return false

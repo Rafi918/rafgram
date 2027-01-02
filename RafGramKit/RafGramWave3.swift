@@ -41,16 +41,33 @@ public enum RafGramWave3 {
     private static func defaultsKey(_ name: String, accountKey: String) -> String {
         "rafgram.w3.\(name).\(accountKey)"
     }
+    private static var keywordCache: [String: [KeywordRule]] = [:]
+    private static let keywordLock = NSLock()
+
     public static func keywordRules(accountKey: String) -> [KeywordRule] {
-        guard let data = RafGramDefaults.shared.data(forKey: defaultsKey("keywords", accountKey: accountKey)),
-              let rules = try? JSONDecoder().decode([KeywordRule].self, from: data) else { return [] }
+        keywordLock.lock()
+        if let cached = keywordCache[accountKey] {
+            keywordLock.unlock()
+            return cached
+        }
+        keywordLock.unlock()
+        let rules: [KeywordRule]
+        if let data = RafGramDefaults.shared.data(forKey: defaultsKey("keywords", accountKey: accountKey)),
+           let decoded = try? JSONDecoder().decode([KeywordRule].self, from: data) {
+            rules = decoded
+        } else {
+            rules = []
+        }
+        keywordLock.lock(); keywordCache[accountKey] = rules; keywordLock.unlock()
         return rules
     }
     public static func setKeywordRules(_ rules: [KeywordRule], accountKey: String) {
         let capped = Array(rules.prefix(200))
+        keywordLock.lock(); keywordCache[accountKey] = capped; keywordLock.unlock()
         if let data = try? JSONEncoder().encode(capped) {
             RafGramDefaults.shared.set(data, forKey: defaultsKey("keywords", accountKey: accountKey))
         }
+        RafGramNotify.post(.rafGramFlagsChanged)
     }
 
     // MARK: Streamer mode masking
@@ -78,7 +95,11 @@ public enum RafGramWave3 {
               let sep = stored.firstIndex(of: ":") else { return false }
         let salt = String(stored[..<sep])
         let hash = SHA256.hash(data: Data((salt + pin).utf8)).map { String(format: "%02x", $0) }.joined()
-        return hash == String(stored[stored.index(after: sep)...])
+        let expected = String(stored[stored.index(after: sep)...])
+        guard hash.count == expected.count else { return false }
+        var diff: UInt8 = 0
+        for (a, b) in zip(hash.utf8, expected.utf8) { diff |= a ^ b }
+        return diff == 0
     }
     public static func clearDecoyPIN(accountKey: String) {
         RafGramDefaults.shared.removeObject(forKey: defaultsKey("decoy", accountKey: accountKey))

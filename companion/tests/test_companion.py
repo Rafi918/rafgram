@@ -55,7 +55,7 @@ def test_sync_api_auth_and_bind():
     t.start()
     import time; time.sleep(0.5)
     health = json.loads(urllib.request.urlopen("http://127.0.0.1:18787/health").read())
-    assert health["ok"] and "secondary" in health["accounts"]
+    assert health == {"ok": True}
     # no token -> 401
     try:
         urllib.request.urlopen("http://127.0.0.1:18787/events?since=0")
@@ -68,6 +68,14 @@ def test_sync_api_auth_and_bind():
                                  headers={"Authorization": f"Bearer {cfg.sync_token()}"})
     data = json.loads(urllib.request.urlopen(req).read())
     assert data["account"] == "secondary" and len(data["events"]) == 2
+    # mismatched token length must 401, never crash compare_digest
+    bad = urllib.request.Request("http://127.0.0.1:18787/events?since=0",
+                                 headers={"Authorization": "Bearer short"})
+    try:
+        urllib.request.urlopen(bad)
+        raise AssertionError("expected 401")
+    except urllib.error.HTTPError as e:
+        assert e.code == 401
     print("sync api ok")
 
 

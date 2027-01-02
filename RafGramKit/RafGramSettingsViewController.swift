@@ -1,7 +1,5 @@
-// RafGram — Novagram-style Settings: search on top, grouped sections,
-// a coloured icon and a short explanation under every row, settings
-// links on long press, and an Arabic/English language section that
-// flips this screen (titles, rows, search, RTL/LTR) between the two.
+// RafGram — v3 Settings: glass-like grouped hub, 52pt rows, short
+// titles, no row subtitles. Search still matches hidden explanations.
 // Only wired features appear as switches; unwired ones stay hidden.
 
 import UIKit
@@ -15,6 +13,8 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
 
     private enum Nav: String {
         case diagnostics, proxies, font, wallpaper, saved, hiddenLocked
+        case ghost, vault, appearance, tools, accounts, about
+        case keywords, bookmarks, pins, folders, ghostExceptions, fallbackPIN, translate
     }
 
     private enum Row {
@@ -42,43 +42,12 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         let rows: [Row]
     }
 
-    /// Novagram grouping, wired rows only: feature rows are filtered by
-    /// `isWiredInSettings` at build time so no dead switch can appear,
-    /// and a section left empty by that filter disappears entirely.
+    /// v3 hub: short titles, no row subtitles. Wired feature switches
+    /// live on the matching sub-page so the first screen stays calm.
     private static let sections: [Section] = [
-        Section(titleAr: "حول RafGram", titleEn: "About RafGram", rows: [
-            .nav(.diagnostics), .nav(.proxies), .feature(.proxyWatchdog),
-        ]),
-        Section(titleAr: "الحسابات", titleEn: "Accounts", rows: [
-            .addAccount,
-            .feature(.unlimitedAccounts),
-        ]),
-        Section(titleAr: "المحادثة", titleEn: "Chat", rows: [
-            .feature(.outgoingBold), .feature(.forwardNoSource), .feature(.askBeforeSending),
-            .feature(.templates), .feature(.reminders), .feature(.callConfirmation),
-        ]),
-        Section(titleAr: "الواجهة", titleEn: "Interface", rows: [
-            .nav(.font), .nav(.wallpaper), .feature(.hideStories), .feature(.hideSponsored),
-        ]),
-        Section(titleAr: "الرسائل", titleEn: "Messages",
-                footerAr: "المحفوظ على جهازك فقط. المحادثات السرية لا تُحفظ.",
-                footerEn: "Saved items stay on your device only. Secret chats are never saved.",
-                rows: [
-                    .feature(.keepDeleted), .feature(.keepEdited),
-                    .feature(.saveViewOnce), .feature(.saveRestricted),
-                    .nav(.saved), .wipeVault,
-                ]),
-        Section(titleAr: "الحماية", titleEn: "Protection",
-                footerAr: "وضع الشبح مطفأ افتراضياً ويخالف شروط تيليغرام. جرّبه بحساب ثانوي أولاً.",
-                footerEn: "Ghost mode is off by default and breaks Telegram's terms. Try it on a secondary account first.",
-                rows: [
-                    .feature(.ghostRead), .feature(.ghostTyping),
-                    .feature(.ghostOnline), .feature(.ghostStories),
-                    .feature(.hiddenChats), .feature(.chatLock), .nav(.hiddenLocked),
-                ]),
-        Section(titleAr: "الميزات", titleEn: "Features", rows: [
-            .feature(.superSearch), .feature(.translation), .feature(.autoTranslate),
-            .feature(.downloadManager), .feature(.disableAutoDownload),
+        Section(titleAr: "", titleEn: "", rows: [
+            .nav(.proxies), .nav(.diagnostics), .nav(.ghost), .nav(.vault),
+            .nav(.appearance), .nav(.tools), .nav(.translate), .nav(.accounts), .nav(.about),
         ]),
         Section(titleAr: "اللغة", titleEn: "Language", rows: [
             .language(.ar), .language(.en),
@@ -180,8 +149,11 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         navigationItem.largeTitleDisplayMode = .always
         navigationController?.navigationBar.prefersLargeTitles = true
         // Title + explanation under every row, so rows size themselves.
-        tableView.rowHeight = UITableView.automaticDimension
-        tableView.estimatedRowHeight = 64
+        tableView.rowHeight = 52
+        tableView.estimatedRowHeight = 52
+        if #available(iOS 15.0, *) {
+            tableView.sectionHeaderTopPadding = 8
+        }
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close, target: self, action: #selector(closeSettings))
         tableView.sectionFooterHeight = UITableView.automaticDimension
@@ -287,6 +259,19 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         case .nav(.wallpaper): return icon("photo.fill", .systemMint)
         case .nav(.saved): return icon("tray.full.fill", .systemOrange)
         case .nav(.hiddenLocked): return icon("lock.shield.fill", .systemIndigo)
+        case .nav(.ghost): return icon("eye.slash.fill", .systemPurple)
+        case .nav(.vault): return icon("tray.full.fill", .systemOrange)
+        case .nav(.appearance): return icon("paintbrush.fill", .systemMint)
+        case .nav(.tools): return icon("wrench.and.screwdriver.fill", .systemBlue)
+        case .nav(.accounts): return icon("person.2.fill", .systemCyan)
+        case .nav(.about): return icon("info.circle.fill", .systemGray)
+        case .nav(.translate): return icon("character.bubble.fill", .systemTeal)
+        case .nav(.keywords): return icon("text.magnifyingglass", .systemTeal)
+        case .nav(.bookmarks): return icon("bookmark.fill", .systemOrange)
+        case .nav(.pins): return icon("pin.fill", .systemYellow)
+        case .nav(.folders): return icon("folder.fill", .systemBlue)
+        case .nav(.ghostExceptions): return icon("person.crop.circle.badge.checkmark", .systemPurple)
+        case .nav(.fallbackPIN): return icon("number.circle.fill", .systemIndigo)
         case .language(.ar): return icon("globe", .systemGreen)
         case .language(.en): return icon("globe", .systemBlue)
         case .addAccount: return icon("person.crop.circle.badge.plus", .systemGreen)
@@ -318,6 +303,34 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         case .hiddenLocked:
             return ("المخفية والمقفلة", "محادثاتك المخفية والمقفلة بمكان واحد",
                     "Hidden & locked", "Your hidden and locked chats in one place")
+        case .ghost:
+            let on = RafGramStore.shared.isOn(.ghostRead) || RafGramStore.shared.isOn(.ghostTyping)
+            return ("وضع الشبح", on ? "مفعّل" : "مطفأ", "Ghost mode", on ? "On" : "Off")
+        case .vault:
+            return ("الخزنة", RafGramArabicPlurals.items(RafGramStore.shared.entryCount()),
+                    "Vault", "Saved items")
+        case .appearance:
+            return ("المظهر", "الخط والخلفية", "Appearance", "Font and wallpaper")
+        case .tools:
+            return ("الأدوات", "بحث وتنزيل وقوالب", "Tools", "Search, downloads, templates")
+        case .accounts:
+            return ("الحسابات", "إضافة حساب", "Accounts", "Add account")
+        case .about:
+            return ("حول", "راف گرام", "About", "RafGram")
+        case .keywords:
+            return ("فلاتر الكلمات", "", "Keyword filters", "")
+        case .bookmarks:
+            return ("العلامات", "", "Bookmarks", "")
+        case .pins:
+            return ("التثبيت", "", "Pins", "")
+        case .folders:
+            return ("المجلدات", "", "Folders", "")
+        case .ghostExceptions:
+            return ("الاستثناءات", "", "Exceptions", "")
+        case .fallbackPIN:
+            return ("رمز احتياطي", "", "Fallback PIN", "")
+        case .translate:
+            return ("الترجمة", "", "Translation", "")
         }
     }
 
@@ -384,9 +397,8 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         var content = cell.defaultContentConfiguration()
         content.imageProperties.maximumSize = CGSize(width: 30, height: 30)
         content.textProperties.numberOfLines = 1
-        content.secondaryTextProperties.numberOfLines = 2
-        content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote)
-        content.secondaryTextProperties.color = .secondaryLabel
+        content.secondaryTextProperties.numberOfLines = 1
+        content.secondaryText = nil
         cell.accessoryView = nil
         cell.accessoryType = .none
         cell.selectionStyle = .default
@@ -394,7 +406,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         guard let row = row(at: indexPath) else {
             // Empty search state (or a stale index): calm, never a crash.
             content.text = t("لا نتائج", "No results")
-            content.secondaryText = t("جرّب كلمة ثانية", "Try another word")
+            content.secondaryText = nil
             cell.contentConfiguration = content
             cell.selectionStyle = .none
             return cell
@@ -404,7 +416,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         switch row {
         case .feature(let feature):
             content.text = feature.title(lang)
-            content.secondaryText = feature.detail(lang)
+            content.secondaryText = nil
             let toggle = UISwitch()
             toggle.isOn = RafGramStore.shared.isOn(feature)
             toggle.accessibilityIdentifier = feature.rawValue
@@ -417,25 +429,27 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         case .nav(let nav):
             let text = navText(nav)
             content.text = lang == .ar ? text.titleAr : text.titleEn
-            content.secondaryText = lang == .ar ? text.detailAr : text.detailEn
+            let value = lang == .ar ? text.detailAr : text.detailEn
+            content.secondaryText = nil
+            if !value.isEmpty, case .nav(.ghost) = row {
+                content.secondaryText = value
+            } else if case .nav(.proxies) = row {
+                content.secondaryText = RafGramProxyPool.shared.activeId == nil ? t("مباشر", "Direct") : t("متصل", "Connected")
+            }
             cell.accessoryType = .disclosureIndicator
         case .language(let choice):
             // Each language names itself; the explanation follows the UI.
             content.text = choice == .ar ? "العربية" : "English"
-            content.secondaryText = choice == .ar
-                ? t("واجهة إعدادات RafGram بالعربية", "RafGram settings in Arabic")
-                : t("واجهة إعدادات RafGram بالإنجليزية", "RafGram settings in English")
+            content.secondaryText = nil
             cell.accessoryType = choice == lang ? .checkmark : .none
         case .addAccount:
             content.text = t("إضافة حساب", "Add account")
-            content.secondaryText = t("سجّل دخول حساب ثاني وبدّل بين حساباتك",
-                                      "Sign in another account and switch between them")
+            content.secondaryText = nil
             cell.accessoryType = .disclosureIndicator
         case .wipeVault:
             content.text = t("مسح الخزنة", "Clear vault")
             content.textProperties.color = .systemRed
-            content.secondaryText = t("حذف كل المحذوف والمعدّل المحفوظ نهائياً",
-                                      "Delete all saved deleted and edited messages for good")
+            content.secondaryText = nil
         }
         cell.contentConfiguration = content
         return cell
@@ -445,6 +459,17 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
 
     @objc private func toggled(_ sender: UISwitch) {
         guard let feature = RafGramFeature(rawValue: sender.accessibilityIdentifier ?? "") else { return }
+        if sender.isOn && (feature == .hiddenChats || feature == .chatLock) && !RafGramWave2.canGatePrivateChats {
+            sender.isOn = false
+            let alert = UIAlertController(
+                title: t("يلزم قفل", "A lock is required"),
+                message: t("فعّل رمز الجهاز أو عيّن رمزاً احتياطياً قبل إخفاء المحادثات أو قفلها.",
+                           "Set a device passcode or a RafGram fallback PIN before hiding or locking chats."),
+                preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: t("حسناً", "OK"), style: .default))
+            present(alert, animated: true)
+            return
+        }
         if sender.isOn && feature.isRisky {
             let alert = UIAlertController(
                 title: feature.title(lang),
@@ -478,6 +503,32 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             case .hiddenLocked:
                 vc = RafGramWave2PrivacyViewController(
                     accountPeerId: Int64(RafGramStore.shared.accountKey) ?? 0, nameResolver: nil)
+            case .ghost:
+                vc = RafGramFeatureListViewController(kind: .ghost)
+            case .vault:
+                vc = RafGramFeatureListViewController(kind: .vault)
+            case .appearance:
+                vc = RafGramFeatureListViewController(kind: .appearance)
+            case .tools:
+                vc = RafGramFeatureListViewController(kind: .tools)
+            case .accounts:
+                vc = RafGramFeatureListViewController(kind: .accounts)
+            case .about:
+                vc = RafGramFeatureListViewController(kind: .about)
+            case .translate:
+                vc = RafGramTranslateSettingsController()
+            case .keywords:
+                vc = RafGramKeywordFiltersViewController()
+            case .bookmarks:
+                vc = RafGramBookmarksViewController()
+            case .pins:
+                vc = RafGramLocalPinsViewController()
+            case .folders:
+                vc = RafGramLocalFoldersViewController()
+            case .ghostExceptions:
+                vc = RafGramGhostExceptionsViewController()
+            case .fallbackPIN:
+                vc = RafGramFallbackPINViewController()
             }
             navigationController?.pushViewController(vc, animated: true)
         case .language(let choice):
@@ -637,10 +688,45 @@ final class RafGramArchiveViewController: UITableViewController {
     init() { super.init(style: .insetGrouped); title = "المحفوظ" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        entries = RafGramStore.shared.entries()
-        tableView.reloadData()
+    private var authenticated = false
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if RafGramStore.shared.isOn(.decoyPIN) {
+            let alert = UIAlertController(title: "رمز الخزنة", message: nil, preferredStyle: .alert)
+            alert.addTextField { $0.isSecureTextEntry = true; $0.keyboardType = .numberPad }
+            alert.addAction(UIAlertAction(title: "فتح", style: .default) { [weak self] _ in
+                let pin = alert.textFields?.first?.text ?? ""
+                if RafGramDecoyVault.unlockIfDecoy(pin, accountKey: RafGramStore.shared.accountKey) {
+                    self?.authenticated = true
+                    self?.entries = []
+                    self?.tableView.reloadData()
+                    return
+                }
+                RafGramDecoyVault.clear()
+                RafGramBiometricGate.run(reason: "فتح الخزنة") {
+                    self?.authenticated = true
+                    self?.reloadEntries()
+                }
+            })
+            alert.addAction(UIAlertAction(title: "إلغاء", style: .cancel))
+            present(alert, animated: true)
+            return
+        }
+        RafGramBiometricGate.run(reason: "فتح الخزنة") { [weak self] in
+            self?.authenticated = true
+            self?.reloadEntries()
+        }
+    }
+
+    private func reloadEntries() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let decoded = RafGramStore.shared.entries()
+            DispatchQueue.main.async {
+                self?.entries = decoded
+                self?.tableView.reloadData()
+            }
+        }
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -649,9 +735,12 @@ final class RafGramArchiveViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "e") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "e")
-        if entries.isEmpty {
+        if !authenticated {
+            cell.textLabel?.text = "الخزنة مقفلة"
+            cell.detailTextLabel?.text = nil
+        } else if entries.isEmpty {
             cell.textLabel?.text = "لا شيء محفوظ بعد"
-            cell.detailTextLabel?.text = "فعّل حفظ المحذوف وستظهر الرسائل هنا"
+            cell.detailTextLabel?.text = nil
         } else {
             let e = entries[indexPath.row]
             let kind = e.kind == "deleted" ? "محذوفة" : (e.kind == "edited" ? "معدّلة" : (e.kind == "restricted" ? "مقيدة" : "مرة واحدة"))
@@ -668,8 +757,14 @@ final class RafGramArchiveViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard !entries.isEmpty else { return }
+        guard authenticated, !entries.isEmpty else { return }
         let e = entries[indexPath.row]
+        RafGramBiometricGate.run(reason: "تصدير من الخزنة") { [weak self] in
+            self?.shareEntry(e)
+        }
+    }
+
+    private func shareEntry(_ e: RafGramStore.ArchiveEntry) {
         var items: [Any] = []
         if let name = e.mediaFileName, let data = RafGramStore.shared.openMedia(fileName: name) {
             if let image = UIImage(data: data) { items.append(image) }

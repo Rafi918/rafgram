@@ -1,0 +1,38 @@
+name: Overlay check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Companion tests
+        run: python3 companion/tests/test_companion.py
+
+      - name: Overlay logic tests
+        run: python3 tools/test_rafgram_logic.py
+
+      - name: Apply patches on pinned upstream
+        run: |
+          git clone --depth 1 --branch release-13.5 https://github.com/TelegramMessenger/Telegram-iOS.git upstream
+          test "$(git -C upstream rev-parse HEAD)" = "4334a025cfdfcbf10ed5d98d5f07914797e7c19f"
+          for p in patches/*.patch; do
+            echo "Applying $p"
+            git -C upstream apply --check "../$p"
+            git -C upstream apply "../$p"
+          done
+
+      - name: Secret scan
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks detect --source . --no-git --redact --config .gitleaks.toml --exit-code 1

@@ -11,8 +11,8 @@
 //   makeChatController callers and previews are not gated.
 // - Authentication is the device passcode / biometrics (LocalAuthentication).
 //   If the device has no passcode, a RafGram fallback PIN (salted hash in
-//   Keychain) gates instead; with neither, chats fail open by design so a
-//   removed passcode cannot trap them forever.
+//   Keychain) gates instead. Hidden/lock switches cannot be turned on until
+//   one of those gates exists. A locked Keychain never caches an empty set.
 // - Nothing here touches Premium: translation uses Telegram's existing
 //   per-message translate path / the iOS system sheet, just always offered.
 
@@ -54,6 +54,9 @@ public enum RafGramWave2 {
 
     private static let lock = NSLock()
     private static var cache: [Int64: PrivacySets] = [:]
+    /// Accounts whose privacy file was read successfully. A locked-device
+    /// miss must never land here: caching empty would open hidden chats.
+    private static var cacheReady: Set<Int64> = []
     private static var unlockedUntil: [String: Date] = [:]
     private static var revealedUntil: [String: Date] = [:]
     private static var revealAllUntil: [Int64: Date] = [:]
@@ -95,26 +98,48 @@ public enum RafGramWave2 {
         return key
     }
 
-    public static func privacySets(accountPeerId: Int64) -> PrivacySets {
-        lock.lock(); defer { lock.unlock() }
-        if let cached = cache[accountPeerId] {
+    /// nil means the sets could not be read (locked Keychain / unreadable
+    /// file). Callers that gate access must fail closed on nil.
+    private static func loadSetsLocked(accountPeerId: Int64) -> PrivacySets? {
+        if cacheReady.contains(accountPeerId), let cached = cache[accountPeerId] {
             return cached
         }
-        var sets = PrivacySets()
-        if let key = setsKey(accountPeerId: accountPeerId),
-           let sealed = try? Data(contentsOf: setsFile(accountPeerId: accountPeerId)),
-           let box = try? AES.GCM.SealedBox(combined: sealed),
-           let json = try? AES.GCM.open(box, using: key),
-           let decoded = try? JSONDecoder().decode(PrivacySets.self, from: json) {
-            sets = decoded
+        let file = setsFile(accountPeerId: accountPeerId)
+        let fileExists = FileManager.default.fileExists(atPath: file.path)
+        guard let key = setsKey(accountPeerId: accountPeerId) else {
+            return nil
         }
-        cache[accountPeerId] = sets
-        return sets
+        if !fileExists {
+            let empty = PrivacySets()
+            cache[accountPeerId] = empty
+            cacheReady.insert(accountPeerId)
+            return empty
+        }
+        guard let sealed = try? Data(contentsOf: file),
+              let box = try? AES.GCM.SealedBox(combined: sealed),
+              let json = try? AES.GCM.open(box, using: key),
+              let decoded = try? JSONDecoder().decode(PrivacySets.self, from: json) else {
+            return nil
+        }
+        cache[accountPeerId] = decoded
+        cacheReady.insert(accountPeerId)
+        return decoded
+    }
+
+    public static func privacySets(accountPeerId: Int64) -> PrivacySets {
+        lock.lock(); defer { lock.unlock() }
+        return loadSetsLocked(accountPeerId: accountPeerId) ?? PrivacySets()
+    }
+
+    public static func privacySetsAvailable(accountPeerId: Int64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return loadSetsLocked(accountPeerId: accountPeerId) != nil
     }
 
     private static func save(_ sets: PrivacySets, accountPeerId: Int64) {
         lock.lock()
         cache[accountPeerId] = sets
+        cacheReady.insert(accountPeerId)
         lock.unlock()
         if let key = setsKey(accountPeerId: accountPeerId),
            let json = try? JSONEncoder().encode(sets),
@@ -134,37 +159,39 @@ public enum RafGramWave2 {
         // Chat-list hot path: cached set lookup only, no struct copy of
         // both sets per row; empty set (the common case) exits at once.
         lock.lock(); defer { lock.unlock() }
-        if let cached = cache[accountPeerId] {
-            return !cached.hidden.isEmpty && cached.hidden.contains(peerId)
+        guard let sets = loadSetsLocked(accountPeerId: accountPeerId) else {
+            // Unreadable while hidden-chats is on: treat as hidden.
+            return isEnabled(.hiddenChats, accountPeerId: accountPeerId)
         }
-        return privacySetsLocked(accountPeerId: accountPeerId).hidden.contains(peerId)
-    }
-    private static func privacySetsLocked(accountPeerId: Int64) -> PrivacySets {
-        // Caller holds lock; privacySets() would deadlock, so inline load.
-        var sets = PrivacySets()
-        if let key = setsKey(accountPeerId: accountPeerId),
-           let sealed = try? Data(contentsOf: setsFile(accountPeerId: accountPeerId)),
-           let box = try? AES.GCM.SealedBox(combined: sealed),
-           let json = try? AES.GCM.open(box, using: key),
-           let decoded = try? JSONDecoder().decode(PrivacySets.self, from: json) {
-            sets = decoded
-        }
-        cache[accountPeerId] = sets
-        return sets
+        return !sets.hidden.isEmpty && sets.hidden.contains(peerId)
     }
 
     public static func isLocked(peerId: Int64, accountPeerId: Int64) -> Bool {
-        privacySets(accountPeerId: accountPeerId).locked.contains(peerId)
+        lock.lock(); defer { lock.unlock() }
+        guard let sets = loadSetsLocked(accountPeerId: accountPeerId) else {
+            return isEnabled(.chatLock, accountPeerId: accountPeerId)
+        }
+        return sets.locked.contains(peerId)
     }
 
     public static func setHidden(_ hidden: Bool, peerId: Int64, accountPeerId: Int64) {
-        var sets = privacySets(accountPeerId: accountPeerId)
+        lock.lock()
+        guard var sets = loadSetsLocked(accountPeerId: accountPeerId) else {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
         if hidden { sets.hidden.insert(peerId) } else { sets.hidden.remove(peerId) }
         save(sets, accountPeerId: accountPeerId)
     }
 
     public static func setLocked(_ locked: Bool, peerId: Int64, accountPeerId: Int64) {
-        var sets = privacySets(accountPeerId: accountPeerId)
+        lock.lock()
+        guard var sets = loadSetsLocked(accountPeerId: accountPeerId) else {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
         if locked { sets.locked.insert(peerId) } else { sets.locked.remove(peerId) }
         save(sets, accountPeerId: accountPeerId)
     }
@@ -241,10 +268,15 @@ public enum RafGramWave2 {
         let lockOn = isEnabled(.chatLock, accountPeerId: accountPeerId)
         let hiddenOn = isEnabled(.hiddenChats, accountPeerId: accountPeerId)
         guard lockOn || hiddenOn else { return false }
-        let sets = privacySets(accountPeerId: accountPeerId)
+        lock.lock()
+        let loaded = loadSetsLocked(accountPeerId: accountPeerId)
+        lock.unlock()
+        // Fail closed: if the sets cannot be read, any chat open asks
+        // for authentication while lock/hidden are enabled.
+        guard let sets = loaded else { return canAuthenticate || hasFallbackPIN }
         guard (lockOn && sets.locked.contains(peerId))
             || (hiddenOn && sets.hidden.contains(peerId)) else { return false }
-        guard canAuthenticate || hasFallbackPIN else { return false }
+        guard canAuthenticate || hasFallbackPIN else { return true }
         lock.lock(); defer { lock.unlock() }
         if lockOn, sets.locked.contains(peerId),
            !sessionActive(unlockedUntil, peerId: peerId, accountPeerId: accountPeerId) {
@@ -258,6 +290,12 @@ public enum RafGramWave2 {
             return true
         }
         return false
+    }
+
+    /// True when hidden chats / chat lock may be enabled: device auth or
+    /// a RafGram fallback PIN is already configured.
+    public static var canGatePrivateChats: Bool {
+        canAuthenticate || hasFallbackPIN
     }
 
 

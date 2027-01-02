@@ -8,7 +8,7 @@
   use the user's own key with preview-before-send.
 - App lock (Face ID / passcode), optional notification redaction,
   session review, never plain-text session export.
-- Build chain: pinned dependencies, secret scanning, SHA-256 per IPA,
+- Build chain: pinned Action SHAs, gitleaks overlay scan, SHA-256 per IPA,
   changelog matching the built commit. api_id/api_hash live only in CI
   secrets; public distribution should use per-user api_id.
 - Free-signing limits are stated honestly: 7 days, 3 apps, extensions

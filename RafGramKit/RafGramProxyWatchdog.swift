@@ -79,5 +79,6 @@ public final class RafGramProxyWatchdog {
         }
         lock.unlock()
         action?()
+        RafGramProxyPool.shared.considerDirectFailback()
     }
 }

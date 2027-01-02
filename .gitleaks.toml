@@ -1,0 +1,6 @@
+title = "RafGram overlay"
+
+[allowlist]
+description = "Defaults migration flag is not a secret"
+paths = ['''RafGramKit/RafGramDefaults\.swift''']
+regexes = ['''rafgram\.defaultsMigrated\.v1''']
