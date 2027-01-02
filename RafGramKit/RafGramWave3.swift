@@ -394,7 +394,11 @@ public extension RafGramWave3 {
     @discardableResult
     public static func applySettingsShareLink(_ link: String) -> Int {
         var applied = 0
-        for feature in parseSettingsShareLink(link) where feature.isWiredInSettings && !feature.isRisky {
+        // Chat lock / hidden chats need a configured gate first, exactly
+        // as in Settings; a share link must not arm the navigation gate
+        // with no way to authenticate (v0.3.6: no chat opens).
+        for feature in parseSettingsShareLink(link) where feature.isWiredInSettings && !feature.isRisky
+            && !((feature == .chatLock || feature == .hiddenChats) && !RafGramWave2.canGatePrivateChats) {
             RafGramStore.shared.set(feature, on: true)
             applied += 1
         }
