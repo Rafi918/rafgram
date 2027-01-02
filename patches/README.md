@@ -55,3 +55,5 @@ Status and honest limits: docs/WAVE2_AR.md.
   «محذوفة» only for a real server delete of a cloud message, and a
   server re-fetch clears a stale badge; translation bar, header menu,
   and per-message Translate for foreign-language chats without Premium
+- 0031 native proxy list as the store, all-accounts switcher, account
+  cap 999, and cheaper account-limit reads

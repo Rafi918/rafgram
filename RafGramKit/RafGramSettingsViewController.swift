@@ -307,14 +307,14 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             let on = RafGramStore.shared.isOn(.ghostRead) || RafGramStore.shared.isOn(.ghostTyping)
             return ("وضع الشبح", on ? "مفعّل" : "مطفأ", "Ghost mode", on ? "On" : "Off")
         case .vault:
-            return ("الخزنة", RafGramArabicPlurals.items(RafGramStore.shared.entryCount()),
+            return ("الحفظ", RafGramArabicPlurals.items(RafGramStore.shared.entryCount()),
                     "Vault", "Saved items")
         case .appearance:
             return ("المظهر", "الخط والخلفية", "Appearance", "Font and wallpaper")
         case .tools:
             return ("الأدوات", "بحث وتنزيل وقوالب", "Tools", "Search, downloads, templates")
         case .accounts:
-            return ("الحسابات", "إضافة حساب", "Accounts", "Add account")
+            return ("الحسابات", "كل الحسابات والتبديل", "Accounts", "All accounts and switching")
         case .about:
             return ("حول", "راف گرام", "About", "RafGram")
         case .keywords:
@@ -447,7 +447,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             content.secondaryText = nil
             cell.accessoryType = .disclosureIndicator
         case .wipeVault:
-            content.text = t("مسح الخزنة", "Clear vault")
+            content.text = t("مسح الحفظ", "Clear vault")
             content.textProperties.color = .systemRed
             content.secondaryText = nil
         }
@@ -496,7 +496,10 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             let vc: UIViewController
             switch nav {
             case .diagnostics: vc = RafGramConnectionDiagnosticsViewController()
-            case .proxies: vc = RafGramProxyPoolViewController()
+            case .proxies:
+                // The native proxy list is the store. This page only
+                // imports a link into that list and shows health.
+                vc = RafGramProxyPoolViewController()
             case .font: vc = RafGramFontViewController()
             case .wallpaper: vc = RafGramWallpaperViewController()
             case .saved: vc = RafGramArchiveViewController()
@@ -512,7 +515,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             case .tools:
                 vc = RafGramFeatureListViewController(kind: .tools)
             case .accounts:
-                vc = RafGramFeatureListViewController(kind: .accounts)
+                vc = RafGramAccountsViewController()
             case .about:
                 vc = RafGramFeatureListViewController(kind: .about)
             case .translate:
@@ -549,7 +552,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             }
         case .wipeVault:
             let alert = UIAlertController(
-                title: t("مسح الخزنة؟", "Clear the vault?"),
+                title: t("مسح الحفظ؟", "Clear the vault?"),
                 message: t("ينمسح كل المحذوف والمعدّل المحفوظ لهذا الحساب نهائياً.",
                            "All saved deleted and edited messages for this account are deleted for good."),
                 preferredStyle: .alert)
@@ -693,7 +696,7 @@ final class RafGramArchiveViewController: UITableViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if RafGramStore.shared.isOn(.decoyPIN) {
-            let alert = UIAlertController(title: "رمز الخزنة", message: nil, preferredStyle: .alert)
+            let alert = UIAlertController(title: "رمز الحفظ", message: nil, preferredStyle: .alert)
             alert.addTextField { $0.isSecureTextEntry = true; $0.keyboardType = .numberPad }
             alert.addAction(UIAlertAction(title: "فتح", style: .default) { [weak self] _ in
                 let pin = alert.textFields?.first?.text ?? ""
@@ -704,7 +707,7 @@ final class RafGramArchiveViewController: UITableViewController {
                     return
                 }
                 RafGramDecoyVault.clear()
-                RafGramBiometricGate.run(reason: "فتح الخزنة") {
+                RafGramBiometricGate.run(reason: "فتح الحفظ") {
                     self?.authenticated = true
                     self?.reloadEntries()
                 }
@@ -713,7 +716,7 @@ final class RafGramArchiveViewController: UITableViewController {
             present(alert, animated: true)
             return
         }
-        RafGramBiometricGate.run(reason: "فتح الخزنة") { [weak self] in
+        RafGramBiometricGate.run(reason: "فتح الحفظ") { [weak self] in
             self?.authenticated = true
             self?.reloadEntries()
         }
@@ -736,7 +739,7 @@ final class RafGramArchiveViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "e") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "e")
         if !authenticated {
-            cell.textLabel?.text = "الخزنة مقفلة"
+            cell.textLabel?.text = "الحفظ مقفل"
             cell.detailTextLabel?.text = nil
         } else if entries.isEmpty {
             cell.textLabel?.text = "لا شيء محفوظ بعد"
@@ -759,7 +762,7 @@ final class RafGramArchiveViewController: UITableViewController {
         tableView.deselectRow(at: indexPath, animated: true)
         guard authenticated, !entries.isEmpty else { return }
         let e = entries[indexPath.row]
-        RafGramBiometricGate.run(reason: "تصدير من الخزنة") { [weak self] in
+        RafGramBiometricGate.run(reason: "تصدير من الحفظ") { [weak self] in
             self?.shareEntry(e)
         }
     }

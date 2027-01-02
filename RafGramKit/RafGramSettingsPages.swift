@@ -44,7 +44,7 @@ final class RafGramFeatureListViewController: UITableViewController {
                 .feature(.decoyPIN), .navDecoy,
             ]
         case .accounts:
-            return [.addAccount, .feature(.unlimitedAccounts)]
+            return [.navAccounts, .addAccount, .feature(.unlimitedAccounts), .feature(.allAccounts)]
         case .about:
             return [.feature(.proxyWatchdog), .navDiagnostics]
         }
@@ -55,7 +55,7 @@ final class RafGramFeatureListViewController: UITableViewController {
         super.init(style: .insetGrouped)
         switch kind {
         case .ghost: title = "وضع الشبح"
-        case .vault: title = "الخزنة"
+        case .vault: title = "الحفظ"
         case .appearance: title = "المظهر"
         case .tools: title = "الأدوات"
         case .accounts: title = "الحسابات"
@@ -142,11 +142,14 @@ final class RafGramFeatureListViewController: UITableViewController {
         case .navDecoy:
             cell.textLabel?.text = t("رمز وهمي", "Decoy PIN")
             cell.accessoryType = .disclosureIndicator
+        case .navAccounts:
+            cell.textLabel?.text = t("كل الحسابات", "All accounts")
+            cell.accessoryType = .disclosureIndicator
         case .addAccount:
             cell.textLabel?.text = t("إضافة حساب", "Add account")
             cell.accessoryType = .disclosureIndicator
         case .wipe:
-            cell.textLabel?.text = t("مسح الخزنة", "Clear vault")
+            cell.textLabel?.text = t("مسح الحفظ", "Clear vault")
             cell.textLabel?.textColor = .systemRed
         }
         return cell
@@ -178,7 +181,7 @@ final class RafGramFeatureListViewController: UITableViewController {
         switch rows[indexPath.row] {
         case .feature, .wipe:
             if case .wipe = rows[indexPath.row] {
-                RafGramBiometricGate.run(reason: "مسح الخزنة") {
+                RafGramBiometricGate.run(reason: "مسح الحفظ") {
                     RafGramStore.shared.wipeArchive()
                 }
             }
@@ -206,6 +209,8 @@ final class RafGramFeatureListViewController: UITableViewController {
             navigationController?.pushViewController(RafGramConnectionDiagnosticsViewController(), animated: true)
         case .navDecoy:
             navigationController?.pushViewController(RafGramDecoyPINViewController(), animated: true)
+        case .navAccounts:
+            navigationController?.pushViewController(RafGramAccountsViewController(), animated: true)
         case .addAccount:
             break
         }
@@ -217,7 +222,7 @@ extension RafGramSettingsViewController {
         case feature(RafGramFeature)
         case navGhostExceptions, navHidden, navPIN, navSaved, navFont, navWallpaper
         case navKeywords, navBookmarks, navPins, navFolders, navDiagnostics, navDecoy
-        case addAccount, wipe
+        case navAccounts, addAccount, wipe
     }
 }
 

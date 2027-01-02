@@ -111,6 +111,9 @@ public final class RafGramProxyPool {
     public var activate: ((RafGramProxyEntry?) -> Void)?
     /// Injected by upstream adapter: Direct-path handshake latency ms.
     public var probeDirect: ((@escaping (Double?) -> Void) -> Void)?
+    /// Injected by upstream adapter: write the current entries into
+    /// Telegram's native ProxySettings list.
+    public var publishNative: (() -> Void)?
     private var failbackWins = 0
     private var lastDirectProbe = Date.distantPast
 
@@ -179,6 +182,30 @@ public final class RafGramProxyPool {
         }
     }
 
+    /// Native ProxySettings is the source of truth. Health stats already
+    /// measured for the same host:port are kept; servers removed from the
+    /// native list leave this cache too.
+    public func adoptNativeServers(_ servers: [RafGramProxyEntry], activeId: String?) {
+        lock.lock()
+        var merged: [RafGramProxyEntry] = []
+        for server in servers {
+            if let existing = entries.first(where: { $0.id == server.id }) {
+                var kept = server
+                kept.ewmaMs = existing.ewmaMs
+                kept.consecutiveFailures = existing.consecutiveFailures
+                kept.lastOkAt = existing.lastOkAt
+                kept.addedAt = existing.addedAt
+                merged.append(kept)
+            } else {
+                merged.append(server)
+            }
+        }
+        entries = merged
+        self.activeId = activeId
+        save()
+        lock.unlock()
+    }
+
     @discardableResult
     public func importLinks(_ text: String) -> Int {
         let parsed = RafGramProxyImport.parseMany(text)
@@ -187,6 +214,7 @@ public final class RafGramProxyPool {
             entries.append(entry)
         }
         save(); lock.unlock()
+        publishNative?()
         return parsed.count
     }
 

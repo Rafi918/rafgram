@@ -124,7 +124,12 @@ public enum RafGramTranslate {
 
     public static func store(text: String, translated: String, from: String, to: String, iraqi: Bool) {
         let key = cacheKey(text: text, from: from, to: to, iraqi: iraqi)
-        lock.lock(); memory[key] = translated; lock.unlock()
+        lock.lock()
+        memory[key] = translated
+        if memory.count > 400 {
+            memory.removeValue(forKey: memory.keys.first ?? key)
+        }
+        lock.unlock()
         if let sealed = seal(Data(translated.utf8)) {
             try? sealed.write(to: cacheURL(key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }

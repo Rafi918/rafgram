@@ -99,6 +99,28 @@ def should_offer_message_translate(text, detected, target, secret):
     return detected != target
 
 
+def account_limit(unlimited):
+    return 999 if unlimited else 3
+
+
+def can_sleep(is_primary, awake_count, waking, awake_limit=5):
+    if is_primary:
+        return False
+    if waking:
+        return awake_count < awake_limit
+    return awake_count > 1
+
+
+def test_account_and_proxy_rules():
+    assert account_limit(False) == 3
+    assert account_limit(True) == 999
+    assert not can_sleep(True, 2, False)
+    assert can_sleep(False, 2, False)
+    assert not can_sleep(False, 1, False)
+    assert not can_sleep(False, 5, True)
+    assert can_sleep(False, 4, True)
+
+
 def test_chat_open_and_deleted_and_translate_gates():
     # Lock and hidden off: a normal tap never asks for authentication.
     assert not needs_authentication(False, False, {1}, {2}, 1)
@@ -138,4 +160,5 @@ if __name__ == "__main__":
     test_keywords_and_links()
     test_translation_rules()
     test_chat_open_and_deleted_and_translate_gates()
+    test_account_and_proxy_rules()
     print("LOGIC TESTS PASS")
