@@ -106,7 +106,7 @@ public struct RafGramWave2Policy: Equatable {
 
     public static var current: RafGramWave2Policy {
         policyLock.lock()
-        if let cachedPolicy, Date().timeIntervalSince(cachedPolicyAt) < 5 {
+        if let cachedPolicy {
             policyLock.unlock(); return cachedPolicy
         }
         policyLock.unlock()
@@ -183,14 +183,19 @@ public enum RafGramWave2Media {
             }
         }
         registryCache[accountKey] = registry
+        vaultBytesCache[accountKey] = nil
         let snapshot = registry.mapValues { NSNumber(value: $0) }
         let key = registryKey(accountKey: accountKey)
         registrySaveQueue.async { RafGramDefaults.shared.set(snapshot, forKey: key) }
     }
 
+    private static var vaultBytesCache: [String: Int64] = [:]
     public static func vaultBytesUsed(accountKey: String = RafGramStore.shared.accountKey) -> Int64 {
         lock.lock(); defer { lock.unlock() }
-        return registry(accountKey: accountKey).values.reduce(0, +)
+        if let cached = vaultBytesCache[accountKey] { return cached }
+        let total = registry(accountKey: accountKey).values.reduce(0, +)
+        vaultBytesCache[accountKey] = total
+        return total
     }
 
     public static func hasCaptured(peerId: Int64, messageId: Int32, kind: RafGramWave2Kind,
@@ -204,6 +209,7 @@ public enum RafGramWave2Media {
     public static func clearRegistry(accountKey: String) {
         lock.lock()
         registryCache[accountKey] = [:]
+        vaultBytesCache[accountKey] = 0
         RafGramDefaults.shared.removeObject(forKey: registryKey(accountKey: accountKey))
         inFlight = inFlight.filter { !$0.hasPrefix("\(accountKey)|") }
         lock.unlock()

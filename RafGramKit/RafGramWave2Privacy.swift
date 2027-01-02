@@ -131,7 +131,26 @@ public enum RafGramWave2 {
     }
 
     public static func isHidden(peerId: Int64, accountPeerId: Int64) -> Bool {
-        privacySets(accountPeerId: accountPeerId).hidden.contains(peerId)
+        // Chat-list hot path: cached set lookup only, no struct copy of
+        // both sets per row; empty set (the common case) exits at once.
+        lock.lock(); defer { lock.unlock() }
+        if let cached = cache[accountPeerId] {
+            return !cached.hidden.isEmpty && cached.hidden.contains(peerId)
+        }
+        return privacySetsLocked(accountPeerId: accountPeerId).hidden.contains(peerId)
+    }
+    private static func privacySetsLocked(accountPeerId: Int64) -> PrivacySets {
+        // Caller holds lock; privacySets() would deadlock, so inline load.
+        var sets = PrivacySets()
+        if let key = setsKey(accountPeerId: accountPeerId),
+           let sealed = try? Data(contentsOf: setsFile(accountPeerId: accountPeerId)),
+           let box = try? AES.GCM.SealedBox(combined: sealed),
+           let json = try? AES.GCM.open(box, using: key),
+           let decoded = try? JSONDecoder().decode(PrivacySets.self, from: json) {
+            sets = decoded
+        }
+        cache[accountPeerId] = sets
+        return sets
     }
 
     public static func isLocked(peerId: Int64, accountPeerId: Int64) -> Bool {

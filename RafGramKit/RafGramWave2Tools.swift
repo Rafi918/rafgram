@@ -841,11 +841,16 @@ public enum RafGramWallpaperApply {
     /// Changes whenever the global wallpaper prefs change, so the chat
     /// background node (patch 0011) knows to re-render even when the
     /// upstream wallpaper value itself is unchanged.
+    private static var cachedSignature: String?
+    private static var cachedPrefs: RafGramWallpaperPrefs?
     public static func signature() -> String {
         let prefs = RafGramStore.shared.wallpaper()
-        return [prefs.kind, prefs.colorHex, prefs.gradientHex2,
+        if prefs == cachedPrefs, let cachedSignature { return cachedSignature }
+        let signature = [prefs.kind, prefs.colorHex, prefs.gradientHex2,
                 prefs.photoFileName ?? "", "\(prefs.blur)", "\(prefs.dim)"]
             .joined(separator: "|")
+        cachedPrefs = prefs; cachedSignature = signature
+        return signature
     }
 
     /// Rendered global wallpaper (photo/color/gradient with blur + dim

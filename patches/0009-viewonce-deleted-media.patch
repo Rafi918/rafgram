@@ -2,7 +2,7 @@ diff --git a/submodules/TelegramCore/Sources/Utils/RafGramWave2Hooks.swift b/sub
 new file mode 100644
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/Utils/RafGramWave2Hooks.swift
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,348 @@
 +import Foundation
 +import Postbox
 +import SwiftSignalKit
@@ -103,16 +103,27 @@ new file mode 100644
 +    static func retainKinds(for messages: [StoreMessage], location: AddMessagesLocation, accountPeerId: PeerId) -> [MessageId: RafGramWave2Kind] {
 +        let atTheTop = location == .UpperHistoryBlock || location == .InOrder
 +        guard atTheTop else { return [:] }
++        // Flags hoisted once per batch (was: up to 3 isOn per message).
++        // Ordinary media is classified .deleted ONLY when proactive
++        // retention is explicitly on; with it off (default) classifying
++        // every incoming photo/video made the post-add loop re-read the
++        // whole batch from Postbox just to reject it in decision().
++        let saveViewOnce = RafGramStore.shared.isOn(.saveViewOnce, accountPeerId: accountPeerId.toInt64())
++        let saveRestricted = RafGramStore.shared.isOn(.saveRestricted, accountPeerId: accountPeerId.toInt64())
++        let proactiveDeleted = location == .InOrder
++            && RafGramWave2Policy.current.proactiveDeletedMedia
++            && RafGramStore.shared.isOn(.keepDeleted, accountPeerId: accountPeerId.toInt64())
++        guard saveViewOnce || saveRestricted || proactiveDeleted else { return [:] }
 +        var result: [MessageId: RafGramWave2Kind] = [:]
 +        for message in messages {
 +            guard case let .Id(id) = message.id,
 +                  isEligible(peerId: id.peerId, incoming: message.flags.contains(.Incoming), media: message.media)
 +            else { continue }
-+            if hasViewTimer(message.attributes, media: message.media), RafGramStore.shared.isOn(.saveViewOnce, accountPeerId: accountPeerId.toInt64()) {
++            if saveViewOnce, hasViewTimer(message.attributes, media: message.media) {
 +                result[id] = .viewOnce
-+            } else if message.flags.contains(.CopyProtected), RafGramStore.shared.isOn(.saveRestricted, accountPeerId: accountPeerId.toInt64()) {
++            } else if saveRestricted, message.flags.contains(.CopyProtected) {
 +                result[id] = .restricted
-+            } else if location == .InOrder, RafGramStore.shared.isOn(.keepDeleted, accountPeerId: accountPeerId.toInt64()) {
++            } else if proactiveDeleted {
 +                // Ordinary incoming media, retained only on live delivery
 +                // so history fills never trigger mass downloads. The size
 +                // policy in RafGramWave2Media still applies per item.
@@ -362,7 +373,7 @@ diff --git a/submodules/TelegramCore/Sources/Utils/MessageUtils.swift b/submodul
  
  public extension MessageFlags {
      var isSending: Bool {
-@@ -560,6 +561,15 @@
+@@ -560,5 +561,19 @@
      }
      
      func isCopyProtected() -> Bool {
@@ -371,7 +382,12 @@ diff --git a/submodules/TelegramCore/Sources/Utils/MessageUtils.swift b/submodul
 +        // gate). Secret chats are never lifted. The server may still refuse
 +        // a forward of noforwards content; the vault copy captured on
 +        // arrival (RafGramWave2Hooks) is the guaranteed save.
-+        if RafGramStore.shared.isOn(.saveRestricted),
++        // Only pay the flag check when actually protected: this gate is
++        // read by many bubble nodes per cell, mostly for ordinary chats.
++        let rafGramProtected = self.flags.contains(.CopyProtected)
++            || (self.peers[self.id.peerId] as? TelegramGroup)?.flags.contains(.copyProtectionEnabled) == true
++            || (self.peers[self.id.peerId] as? TelegramChannel)?.flags.contains(.copyProtectionEnabled) == true
++        if rafGramProtected, RafGramStore.shared.isOn(.saveRestricted),
 +           self.id.peerId.namespace != Namespaces.Peer.SecretChat {
 +            return false
 +        }
@@ -391,34 +407,46 @@ diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swi
          let atTheTop = location == .UpperHistoryBlock || location == .InOrder
          if atTheTop {
              for message in messages {
-@@ -69,7 +73,7 @@
+@@ -69,7 +72,9 @@
              }
          }
  
 -        var messages = messages
-+        var messages = messages.map { RafGramWave2Hooks.strippingViewOnceTimer($0, accountPeerId: accountPeerId) }
++        var messages = RafGramStore.shared.isOn(.saveViewOnce, accountPeerId: accountPeerId.toInt64())
++            ? messages.map { RafGramWave2Hooks.strippingViewOnceTimer($0, accountPeerId: accountPeerId) }
++            : messages
  
          if atTheTop {
              // A stored draft's row goes to the first message by its author that replaces it, once per replay
-@@ -130,6 +134,17 @@
+@@ -130,6 +133,27 @@
          }
  
          let _ = transaction.addMessages(messages, location: location)
 +        // RafGram Wave 2: proactive media retention into the encrypted
 +        // vault (size policy in RafGramWave2Media). Fetch starts async.
 +        if atTheTop && (!rafGramRetainKinds.isEmpty || RafGramStore.shared.isOn(.saveRestricted, accountPeerId: accountPeerId.toInt64())) {
++            var rafGramRetained = 0
 +            for message in messages {
++                if rafGramRetained >= 20 { break }
++                // Cheap prefilter before any Postbox read: only classified
++                // messages, or incoming media that could be peer-level
++                // copy-protected, are re-read. Text/outgoing/history
++                // messages in the batch are never touched.
 +                guard case let .Id(id) = message.id,
++                      rafGramRetainKinds[id] != nil
++                        || (message.flags.contains(.Incoming)
++                            && message.media.contains { $0 is TelegramMediaImage || $0 is TelegramMediaFile }),
 +                      let stored = transaction.getMessage(id),
 +                      let kind = RafGramWave2Hooks.retainKind(for: stored, preliminary: rafGramRetainKinds[id], location: location, accountPeerId: accountPeerId)
 +                else { continue }
 +                RafGramWave2Hooks.retain(message: stored, kind: kind, mediaBox: mediaBox, accountPeerId: accountPeerId)
++                rafGramRetained += 1
 +            }
 +        }
          if atTheTop {
              for message in messages {
                  let chatPeerId = message.id.peerId
-@@ -326,44 +341,73 @@
+@@ -326,44 +340,73 @@
      }
      
      func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
@@ -609,7 +637,7 @@ diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift
-@@ -5,5 +6,5 @@
+@@ -4,5 +4,5 @@
  import SwiftSignalKit
  import RafGramKit
  
@@ -627,7 +655,7 @@ diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEng
 diff --git a/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift b/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift
 --- a/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift
-@@ -39,4 +40,4 @@
+@@ -39,4 +39,4 @@
  }
  
 -func managedAutoremoveMessageOperations(network: Network, postbox: Postbox, isRemove: Bool) -> Signal<Void, NoError> {
@@ -636,7 +664,7 @@ diff --git a/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOpera
 diff --git a/submodules/TelegramCore/Sources/Account/Account.swift b/submodules/TelegramCore/Sources/Account/Account.swift
 --- a/submodules/TelegramCore/Sources/Account/Account.swift
 +++ b/submodules/TelegramCore/Sources/Account/Account.swift
-@@ -1565,4 +1565,4 @@
+@@ -1566,4 +1566,4 @@
          self.managedOperationsDisposable.add(managedCloudChatRemoveMessagesOperations(postbox: self.postbox, network: self.network, stateManager: self.stateManager, mainApp: !supplementary).start())
 -        self.managedOperationsDisposable.add(managedAutoremoveMessageOperations(network: self.network, postbox: self.postbox, isRemove: true).start())
 -        self.managedOperationsDisposable.add(managedAutoremoveMessageOperations(network: self.network, postbox: self.postbox, isRemove: false).start())

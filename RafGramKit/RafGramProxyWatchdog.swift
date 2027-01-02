@@ -31,7 +31,8 @@ public final class RafGramProxyWatchdog {
     public func start() {
         lock.lock(); defer { lock.unlock() }
         guard timer == nil else { return }
-        let t = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in self?.tick() }
+        let t = Timer(timeInterval: 5.0, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = 2.0
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
