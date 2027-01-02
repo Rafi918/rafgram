@@ -77,8 +77,13 @@ public final class RafGramProxyWatchdog {
             stuckSince = now
             lastActionAr = label; lastActionAt = now
         }
+        let healthy = stuckSince == nil && silentFor < 30
         lock.unlock()
         action?()
-        RafGramProxyPool.shared.considerDirectFailback()
+        // A healthy connection does not probe Direct. The probe briefly
+        // drops the active proxy, so it runs only after the path looks stuck.
+        if !healthy {
+            RafGramProxyPool.shared.considerDirectFailback()
+        }
     }
 }

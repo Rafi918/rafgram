@@ -1,0 +1,179 @@
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+@@ -442,8 +442,13 @@
+                 let id = peer.id.toInt64()
+                 rafGramAccountIds[id] = account.account.id
+                 let username = peer.addressName ?? ""
+-                let title = username.isEmpty ? "حساب" : username
+-                rows.append(RafGramAccountRow(recordId: id, title: title, username: username, unread: unread, isPrimary: primary, sleeping: !primary && sleeping.contains(id)))
++                let title = peer.debugDisplayTitle.isEmpty ? (username.isEmpty ? "حساب" : username) : peer.debugDisplayTitle
++                var phone = ""
++                if case let .personName(_, _, _, phoneNumber) = peer.indexName {
++                    phone = phoneNumber ?? ""
++                }
++                let initials = peer.displayLetters.prefix(2).joined()
++                rows.append(RafGramAccountRow(recordId: id, title: title, username: username, phone: phone, initials: initials, unread: unread, isPrimary: primary, sleeping: !primary && sleeping.contains(id)))
+                 let keep = primary || !(sleeping.contains(id))
+                 account.account.network.shouldKeepConnection.set(.single(keep))
+                 if primary && sleeping.contains(id) { RafGramAccountsBridge.setSleepingLocal(id, false) }
+@@ -467,4 +472,22 @@
+         RafGramAccountsBridge.setSleepingLocal(peerId, sleeping)
+         RafGramAccountsBridge.refresh?({})
+     }
++    RafGramAccountsBridge.beginQRLogin = {
++        context.sharedContext.beginNewAuth(testingEnvironment: context.account.testingEnvironment)
++    }
++    RafGramAccountsBridge.loadAvatar = { peerId, done in
++        let _ = (activeAccountsAndPeers(context: context, includePrimary: true)
++        |> take(1)).start(next: { primary, others in
++            var match: (AccountContext, EnginePeer)?
++            if let primary, primary.1.id.toInt64() == peerId { match = primary }
++            if match == nil, let found = others.first(where: { $0.1.id.toInt64() == peerId }) {
++                match = (found.0, found.1)
++            }
++            guard let match, let representation = match.1.smallProfileImage else {
++                done(nil)
++                return
++            }
++            rafGramAvatarData(account: match.0.account, representation: representation, completion: done)
++        })
++    }
+ }
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+@@ -463,8 +463,13 @@
+                 let id = peer.id.toInt64()
+                 rafGramAccountIds[id] = account.account.id
+                 let username = peer.addressName ?? ""
+-                let title = username.isEmpty ? "حساب" : username
+-                rows.append(RafGramAccountRow(recordId: id, title: title, username: username, unread: unread, isPrimary: primary, sleeping: !primary && sleeping.contains(id)))
++                let title = peer.debugDisplayTitle.isEmpty ? (username.isEmpty ? "حساب" : username) : peer.debugDisplayTitle
++                var phone = ""
++                if case let .personName(_, _, _, phoneNumber) = peer.indexName {
++                    phone = phoneNumber ?? ""
++                }
++                let initials = peer.displayLetters.prefix(2).joined()
++                rows.append(RafGramAccountRow(recordId: id, title: title, username: username, phone: phone, initials: initials, unread: unread, isPrimary: primary, sleeping: !primary && sleeping.contains(id)))
+                 let keep = primary || !(sleeping.contains(id))
+                 account.account.network.shouldKeepConnection.set(.single(keep))
+                 if primary && sleeping.contains(id) { RafGramAccountsBridge.setSleepingLocal(id, false) }
+@@ -488,4 +493,22 @@
+         RafGramAccountsBridge.setSleepingLocal(peerId, sleeping)
+         RafGramAccountsBridge.refresh?({})
+     }
++    RafGramAccountsBridge.beginQRLogin = {
++        context.sharedContext.beginNewAuth(testingEnvironment: context.account.testingEnvironment)
++    }
++    RafGramAccountsBridge.loadAvatar = { peerId, done in
++        let _ = (activeAccountsAndPeers(context: context, includePrimary: true)
++        |> take(1)).start(next: { primary, others in
++            var match: (AccountContext, EnginePeer)?
++            if let primary, primary.1.id.toInt64() == peerId { match = primary }
++            if match == nil, let found = others.first(where: { $0.1.id.toInt64() == peerId }) {
++                match = (found.0, found.1)
++            }
++            guard let match, let representation = match.1.smallProfileImage else {
++                done(nil)
++                return
++            }
++            rafGramAvatarData(account: match.0.account, representation: representation, completion: done)
++        })
++    }
+ }
+diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/TelegramCore/Sources/Network/Network.swift
+--- a/submodules/TelegramCore/Sources/Network/Network.swift
++++ b/submodules/TelegramCore/Sources/Network/Network.swift
+@@ -1209,7 +1209,14 @@
+                 return updated
+             }.startStandalone()
+         }
++        RafGramProxyWatchdog.shared.currentPathLabel = { [weak network] in
++            guard let network else { return nil }
++            return "DC\(network.datacenterId)"
++        }
+         RafGramProxyWatchdog.shared.start()
++        Queue.mainQueue().after(2.0) {
++            RafGramProxyPool.shared.raceIfNeeded()
++        }
+     }
+     
+     public let shouldKeepConnection = Promise<Bool>(false)
+diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
+--- a/submodules/TelegramUI/Sources/AppDelegate.swift
++++ b/submodules/TelegramUI/Sources/AppDelegate.swift
+@@ -38,6 +38,7 @@
+ import StoreKit
+ import PhoneNumberFormat
+ import AuthorizationUI
++import RafGramKit
+ import ManagedFile
+ import DeviceProximity
+ import MediaEditor
+@@ -1325,6 +1326,36 @@
+                 return (sharedApplicationContext, transaction.getSharedData(SharedDataKeys.loggingSettings)?.get(LoggingSettings.self) ?? LoggingSettings.defaultSettings)
+             }
+         }
++        let _ = (sharedContextSignal
++        |> take(1)
++        |> deliverOnMainQueue).start(next: { sharedApplicationContext, _ in
++            // Sleeping accounts are enforced from startup and on every
++            // account-set change; the primary account never sleeps, and
++            // a call wake window re-sleeps when it ends.
++            let enforce: () -> Void = {
++                let sleeping = RafGramAccountsBridge.sleepingIds()
++                let callAwake = (RafGramAccountsBridge.callWakeUntil ?? .distantPast) > Date()
++                let _ = (sharedApplicationContext.sharedContext.activeAccountsWithInfo |> take(1)).start(next: { primary, accounts in
++                    for item in accounts {
++                        let isPrimary = item.account.id == primary
++                        if isPrimary && sleeping.contains(item.peer.id.toInt64()) {
++                            RafGramAccountsBridge.setSleepingLocal(item.peer.id.toInt64(), false)
++                        }
++                        let keep = isPrimary || callAwake || !sleeping.contains(item.peer.id.toInt64())
++                        item.account.network.shouldKeepConnection.set(.single(keep))
++                    }
++                })
++            }
++            RafGramAccountsBridge.enforceSleeping = enforce
++            RafGramAccountsBridge.wakeSleepingForCall = {
++                guard !RafGramAccountsBridge.sleepingIds().isEmpty else { return }
++                RafGramAccountsBridge.callWakeUntil = Date().addingTimeInterval(180)
++                enforce()
++                DispatchQueue.main.asyncAfter(deadline: .now() + 181) { enforce() }
++            }
++            let _ = sharedApplicationContext.sharedContext.activeAccountsWithInfo.startStandalone(next: { _, _ in enforce() })
++            enforce()
++        })
+         self.sharedContextPromise.set(sharedContextSignal
+         |> mapToSignal { sharedApplicationContext, loggingSettings -> Signal<SharedApplicationContext, NoError> in
+             Logger.shared.logToFile = loggingSettings.logToFile
+@@ -2442,6 +2473,9 @@
+             completion()
+             return
+         }
++        // A sleeping account drops its connection. An incoming call wakes
++        // every sleeping account so the ring is not missed.
++        RafGramAccountsBridge.wakeSleepingForCall?()
+         
+         let phoneNumber = payloadJson["phoneNumber"] as? String
+         
+diff --git a/submodules/TelegramCore/Sources/Utils/RafGramWave2Hooks.swift b/submodules/TelegramCore/Sources/Utils/RafGramWave2Hooks.swift
+--- a/submodules/TelegramCore/Sources/Utils/RafGramWave2Hooks.swift
++++ b/submodules/TelegramCore/Sources/Utils/RafGramWave2Hooks.swift
+@@ -3,6 +3,15 @@
+ import SwiftSignalKit
+ import RafGramKit
+ 
++/// Reads a cached profile photo for the all-accounts screen.
++public func rafGramAvatarData(account: Account, representation: TelegramMediaImageRepresentation, completion: @escaping (Data?) -> Void) {
++    let _ = (account.postbox.mediaBox.resourceData(representation.resource, option: .complete(waitUntilFetchStatus: false))
++    |> take(1)
++    |> deliverOnMainQueue).start(next: { data in
++        completion(data.complete ? data.read() : nil)
++    })
++}
++
+ // RafGram Wave 2 hooks (patch 0009): view-once / restricted retention and
+ // deleted-in-place. Policy, caps and the encrypted vault live in
+ // RafGramKit/RafGramWave2Media.swift; this file only adapts TelegramCore

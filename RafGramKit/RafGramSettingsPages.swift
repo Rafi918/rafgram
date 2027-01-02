@@ -41,12 +41,17 @@ final class RafGramFeatureListViewController: UITableViewController {
                 .feature(.cleanLinks), .feature(.streamerMode),
                 .feature(.exportRedaction), .feature(.unreadReminder),
                 .feature(.voiceToText), .feature(.chatCategories),
+                .feature(.saveToFiles), .feature(.jumpToFirstMessage),
+                .feature(.shareSettingsLink), .feature(.translateVoiceMessages),
+                .feature(.autoTextSuffix), .navSuffix,
+                .feature(.textStyle), .navTextStyle,
+                .feature(.newAlphabet), .navPreciseTime,
                 .feature(.decoyPIN), .navDecoy,
             ]
         case .accounts:
-            return [.addAccount, .feature(.unlimitedAccounts)]
+            return [.navAccounts, .addAccount, .feature(.unlimitedAccounts), .feature(.allAccounts)]
         case .about:
-            return [.feature(.proxyWatchdog), .navDiagnostics]
+            return [.feature(.proxyWatchdog), .navDiagnostics, .navShare]
         }
     }
 
@@ -55,7 +60,7 @@ final class RafGramFeatureListViewController: UITableViewController {
         super.init(style: .insetGrouped)
         switch kind {
         case .ghost: title = "وضع الشبح"
-        case .vault: title = "الخزنة"
+        case .vault: title = "الحفظ"
         case .appearance: title = "المظهر"
         case .tools: title = "الأدوات"
         case .accounts: title = "الحسابات"
@@ -66,7 +71,9 @@ final class RafGramFeatureListViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.rowHeight = 52
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 52
+        RafGramAccessibility.prepare(self)
         tableView.backgroundColor = .systemGroupedBackground
         let rtl: UISemanticContentAttribute = lang == .ar ? .forceRightToLeft : .forceLeftToRight
         view.semanticContentAttribute = rtl
@@ -139,17 +146,43 @@ final class RafGramFeatureListViewController: UITableViewController {
         case .navDiagnostics:
             cell.textLabel?.text = t("التشخيص", "Diagnostics")
             cell.accessoryType = .disclosureIndicator
+        case .navShare:
+            cell.textLabel?.text = t("مشاركة الإعدادات", "Share settings")
+            cell.accessoryType = .disclosureIndicator
+        case .navSuffix:
+            cell.textLabel?.text = t("نص اللاحقة", "Suffix text")
+            cell.detailTextLabel?.text = RafGramWave3.textSuffix()
+            cell.accessoryType = .disclosureIndicator
+        case .navTextStyle:
+            cell.textLabel?.text = t("شكل النص", "Text look")
+            cell.detailTextLabel?.text = RafGramWave3.textStyle().rawValue
+            cell.accessoryType = .disclosureIndicator
+        case .navPreciseTime:
+            cell.textLabel?.text = t("وقت بالثواني", "Time with seconds")
+            let toggle = UISwitch()
+            toggle.isOn = RafGramWave3.preciseTimeEnabled()
+            toggle.accessibilityLabel = t("وقت بالثواني", "Time with seconds")
+            toggle.addTarget(self, action: #selector(togglePreciseTime(_:)), for: .valueChanged)
+            cell.accessoryView = toggle
+            cell.selectionStyle = .none
         case .navDecoy:
             cell.textLabel?.text = t("رمز وهمي", "Decoy PIN")
+            cell.accessoryType = .disclosureIndicator
+        case .navAccounts:
+            cell.textLabel?.text = t("كل الحسابات", "All accounts")
             cell.accessoryType = .disclosureIndicator
         case .addAccount:
             cell.textLabel?.text = t("إضافة حساب", "Add account")
             cell.accessoryType = .disclosureIndicator
         case .wipe:
-            cell.textLabel?.text = t("مسح الخزنة", "Clear vault")
+            cell.textLabel?.text = t("مسح الحفظ", "Clear saved")
             cell.textLabel?.textColor = .systemRed
         }
         return cell
+    }
+
+    @objc private func togglePreciseTime(_ sender: UISwitch) {
+        RafGramWave3.setPreciseTime(sender.isOn)
     }
 
     @objc private func toggled(_ sender: UISwitch) {
@@ -178,7 +211,7 @@ final class RafGramFeatureListViewController: UITableViewController {
         switch rows[indexPath.row] {
         case .feature, .wipe:
             if case .wipe = rows[indexPath.row] {
-                RafGramBiometricGate.run(reason: "مسح الخزنة") {
+                RafGramBiometricGate.run(reason: "مسح الحفظ") {
                     RafGramStore.shared.wipeArchive()
                 }
             }
@@ -204,10 +237,46 @@ final class RafGramFeatureListViewController: UITableViewController {
             navigationController?.pushViewController(RafGramLocalFoldersViewController(), animated: true)
         case .navDiagnostics:
             navigationController?.pushViewController(RafGramConnectionDiagnosticsViewController(), animated: true)
+        case .navSuffix:
+            let alert = UIAlertController(title: t("نص اللاحقة", "Suffix text"), message: nil, preferredStyle: .alert)
+            alert.addTextField { $0.text = RafGramWave3.textSuffix() }
+            alert.addAction(UIAlertAction(title: t("إلغاء", "Cancel"), style: .cancel))
+            alert.addAction(UIAlertAction(title: t("حفظ", "Save"), style: .default) { _ in
+                RafGramWave3.setTextSuffix(alert.textFields?.first?.text ?? "")
+                self.tableView.reloadData()
+            })
+            present(alert, animated: true)
+        case .navTextStyle:
+            let sheet = UIAlertController(title: t("شكل النص", "Text look"), message: nil, preferredStyle: .actionSheet)
+            for style in [RafGramWave3.TextStyle.plain, .bold, .italic, .mono, .strike] {
+                sheet.addAction(UIAlertAction(title: style.rawValue, style: .default) { _ in
+                    RafGramWave3.setTextStyle(style)
+                    self.tableView.reloadData()
+                })
+            }
+            sheet.addAction(UIAlertAction(title: t("إلغاء", "Cancel"), style: .cancel))
+            present(sheet, animated: true)
+        case .navPreciseTime:
+            break
+        case .navShare:
+            guard RafGramStore.shared.isOn(.shareSettingsLink) else {
+                let alert = UIAlertController(title: t("المشاركة مطفأة", "Sharing is off"), message: t("شغّل «رابط مشاركة الإعدادات» أولاً.", "Turn on Share settings link first."), preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: t("حسناً", "OK"), style: .default))
+                present(alert, animated: true)
+                return
+            }
+            let enabled = RafGramFeature.allCases.filter { RafGramStore.shared.isOn($0) && $0.isWiredInSettings && !$0.isRisky }
+            let link = RafGramWave3.settingsShareLink(enabled: enabled)
+            UIPasteboard.general.string = link
+            let alert = UIAlertController(title: t("نُسخ الرابط", "Link copied"), message: t("الرابط يحمل المفاتيح فقط، بلا أسرار.", "The link carries switches only, with no secrets."), preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: t("حسناً", "OK"), style: .default))
+            present(alert, animated: true)
         case .navDecoy:
             navigationController?.pushViewController(RafGramDecoyPINViewController(), animated: true)
+        case .navAccounts:
+            navigationController?.pushViewController(RafGramAccountsViewController(), animated: true)
         case .addAccount:
-            break
+            RafGramAccountsBridge.beginQRLogin?()
         }
     }
 }
@@ -217,7 +286,7 @@ extension RafGramSettingsViewController {
         case feature(RafGramFeature)
         case navGhostExceptions, navHidden, navPIN, navSaved, navFont, navWallpaper
         case navKeywords, navBookmarks, navPins, navFolders, navDiagnostics, navDecoy
-        case addAccount, wipe
+        case navAccounts, navShare, navSuffix, navTextStyle, navPreciseTime, addAccount, wipe
     }
 }
 
@@ -230,7 +299,7 @@ final class RafGramKeywordFiltersViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(addRule))
-        tableView.rowHeight = 52
+        RafGramAccessibility.prepare(self)
     }
     @objc private func addRule() {
         let alert = UIAlertController(title: "كلمة جديدة", message: nil, preferredStyle: .alert)
@@ -278,6 +347,7 @@ final class RafGramBookmarksViewController: UITableViewController {
     private var items: [RafGramWave3.Bookmark] { RafGramWave3.bookmarks(accountKey: RafGramStore.shared.accountKey) }
     init() { super.init(style: .insetGrouped); title = "العلامات" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
     override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); tableView.reloadData() }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { max(items.count, 1) }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -305,6 +375,7 @@ final class RafGramLocalPinsViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(addPin))
+        RafGramAccessibility.prepare(self)
     }
     @objc private func addPin() {
         let alert = UIAlertController(title: "معرّف المحادثة", message: nil, preferredStyle: .alert)
@@ -337,6 +408,7 @@ final class RafGramLocalFoldersViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(addFolder))
+        RafGramAccessibility.prepare(self)
     }
     @objc private func addFolder() {
         let alert = UIAlertController(title: "مجلد جديد", message: nil, preferredStyle: .alert)
@@ -377,6 +449,7 @@ final class RafGramGhostExceptionsViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(add))
+        RafGramAccessibility.prepare(self)
     }
     @objc private func add() {
         let alert = UIAlertController(title: "معرّف المحادثة", message: "تشغيل الشبح أو إطفاؤه لهذه المحادثة فقط", preferredStyle: .alert)
@@ -414,6 +487,7 @@ final class RafGramGhostExceptionsViewController: UITableViewController {
 final class RafGramDecoyPINViewController: UITableViewController {
     init() { super.init(style: .insetGrouped); title = "رمز وهمي" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "d") ?? UITableViewCell(style: .default, reuseIdentifier: "d")
@@ -436,6 +510,7 @@ final class RafGramDecoyPINViewController: UITableViewController {
 final class RafGramFallbackPINViewController: UITableViewController {
     init() { super.init(style: .insetGrouped); title = "رمز احتياطي" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "pin") ?? UITableViewCell(style: .value1, reuseIdentifier: "pin")

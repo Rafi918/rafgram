@@ -149,8 +149,9 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         navigationItem.largeTitleDisplayMode = .always
         navigationController?.navigationBar.prefersLargeTitles = true
         // Title + explanation under every row, so rows size themselves.
-        tableView.rowHeight = 52
+        tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 52
+        RafGramAccessibility.prepare(self)
         if #available(iOS 15.0, *) {
             tableView.sectionHeaderTopPadding = 8
         }
@@ -307,14 +308,14 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             let on = RafGramStore.shared.isOn(.ghostRead) || RafGramStore.shared.isOn(.ghostTyping)
             return ("وضع الشبح", on ? "مفعّل" : "مطفأ", "Ghost mode", on ? "On" : "Off")
         case .vault:
-            return ("الخزنة", RafGramArabicPlurals.items(RafGramStore.shared.entryCount()),
-                    "Vault", "Saved items")
+            return ("الحفظ", RafGramArabicPlurals.items(RafGramStore.shared.entryCount()),
+                    "Saved", "Saved items")
         case .appearance:
             return ("المظهر", "الخط والخلفية", "Appearance", "Font and wallpaper")
         case .tools:
             return ("الأدوات", "بحث وتنزيل وقوالب", "Tools", "Search, downloads, templates")
         case .accounts:
-            return ("الحسابات", "إضافة حساب", "Accounts", "Add account")
+            return ("الحسابات", "كل الحسابات والتبديل", "Accounts", "All accounts and switching")
         case .about:
             return ("حول", "راف گرام", "About", "RafGram")
         case .keywords:
@@ -447,11 +448,15 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             content.secondaryText = nil
             cell.accessoryType = .disclosureIndicator
         case .wipeVault:
-            content.text = t("مسح الخزنة", "Clear vault")
+            content.text = t("مسح الحفظ", "Clear saved")
             content.textProperties.color = .systemRed
             content.secondaryText = nil
         }
         cell.contentConfiguration = content
+        cell.accessibilityLabel = content.text
+        if let hint = content.secondaryText, !hint.isEmpty {
+            cell.accessibilityValue = hint
+        }
         return cell
     }
 
@@ -496,7 +501,10 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             let vc: UIViewController
             switch nav {
             case .diagnostics: vc = RafGramConnectionDiagnosticsViewController()
-            case .proxies: vc = RafGramProxyPoolViewController()
+            case .proxies:
+                // The native proxy list is the store. This page only
+                // imports a link into that list and shows health.
+                vc = RafGramProxyPoolViewController()
             case .font: vc = RafGramFontViewController()
             case .wallpaper: vc = RafGramWallpaperViewController()
             case .saved: vc = RafGramArchiveViewController()
@@ -549,7 +557,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             }
         case .wipeVault:
             let alert = UIAlertController(
-                title: t("مسح الخزنة؟", "Clear the vault?"),
+                title: t("مسح الحفظ؟", "Clear the vault?"),
                 message: t("ينمسح كل المحذوف والمعدّل المحفوظ لهذا الحساب نهائياً.",
                            "All saved deleted and edited messages for this account are deleted for good."),
                 preferredStyle: .alert)
@@ -599,6 +607,7 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
         tableView.estimatedRowHeight = 76
         tableView.sectionHeaderHeight = 36
         tableView.sectionFooterHeight = 28
+        RafGramAccessibility.prepare(self)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -614,10 +623,7 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
         section == 2 ? "هذه التفاصيل للتشخيص فقط، ولا تحتاجها بالاستعمال اليومي." : nil
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        [1, 1, 4].indices.contains(section) ? [1, 1, 4][section] : 0
-    }
-    override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        indexPath.section == 0 ? 132 : 72
+        [1, 1, 7].indices.contains(section) ? [1, 1, 7][section] : 0
     }
 
     private var activeEntry: RafGramProxyEntry? {
@@ -668,18 +674,44 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
             case 0:
                 cell.textLabel?.text = "فحص الاتصال"
                 cell.detailTextLabel?.text = "مصافحة MTProto حقيقية (res_pq)، مو مجرد ping"
+                cell.selectionStyle = .default
             case 1:
                 cell.textLabel?.text = "مركز البيانات"
                 cell.detailTextLabel?.text = RafGramProxyWatchdog.shared.currentPathLabel?() ?? "يظهر هنا عند توفره من الاتصال الحالي (مثل DC4)"
             case 2:
+                cell.textLabel?.text = "درجة المصافحة"
+                if let entry = activeEntry {
+                    cell.detailTextLabel?.text = RafGramConnectionHealth.label(score: entry.score)
+                } else {
+                    cell.detailTextLabel?.text = "المسار مباشر"
+                }
+            case 3:
+                cell.textLabel?.text = "سباق الاتصال"
+                cell.detailTextLabel?.text = "يفحص المباشر والبروكسيات ويختار الأسرع إذا المسار الحالي غير مستقر"
+                cell.selectionStyle = .default
+            case 4:
+                cell.textLabel?.text = "حل أسماء الخوادم"
+                cell.detailTextLabel?.text = "داخل تيليغرام فقط، بلا إرسال اسم البروكسي لطرف ثالث"
+            case 5:
                 cell.textLabel?.text = "البروكسيات المحفوظة"
                 cell.detailTextLabel?.text = "\(RafGramProxyPool.shared.entries.count) — الأسرار محفوظة على الجهاز فقط"
             default:
                 cell.textLabel?.text = "بصمة البناء"
                 cell.detailTextLabel?.text = "SHA-256 منشورة مع كل إصدار للتحقق من الملف"
             }
+            cell.accessibilityLabel = [cell.textLabel?.text, cell.detailTextLabel?.text].compactMap { $0 }.joined(separator: "، ")
         }
         return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard indexPath.section == 2 else { return }
+        if indexPath.row == 0 {
+            RafGramProxyPool.shared.checkAll { [weak self] in self?.tableView.reloadData() }
+        } else if indexPath.row == 3 {
+            RafGramProxyPool.shared.raceIfNeeded(force: true) { [weak self] in self?.tableView.reloadData() }
+        }
     }
 }
 
@@ -687,13 +719,14 @@ final class RafGramArchiveViewController: UITableViewController {
     private var entries: [RafGramStore.ArchiveEntry] = []
     init() { super.init(style: .insetGrouped); title = "المحفوظ" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
 
     private var authenticated = false
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if RafGramStore.shared.isOn(.decoyPIN) {
-            let alert = UIAlertController(title: "رمز الخزنة", message: nil, preferredStyle: .alert)
+            let alert = UIAlertController(title: "رمز الحفظ", message: nil, preferredStyle: .alert)
             alert.addTextField { $0.isSecureTextEntry = true; $0.keyboardType = .numberPad }
             alert.addAction(UIAlertAction(title: "فتح", style: .default) { [weak self] _ in
                 let pin = alert.textFields?.first?.text ?? ""
@@ -704,7 +737,7 @@ final class RafGramArchiveViewController: UITableViewController {
                     return
                 }
                 RafGramDecoyVault.clear()
-                RafGramBiometricGate.run(reason: "فتح الخزنة") {
+                RafGramBiometricGate.run(reason: "فتح الحفظ") {
                     self?.authenticated = true
                     self?.reloadEntries()
                 }
@@ -713,7 +746,7 @@ final class RafGramArchiveViewController: UITableViewController {
             present(alert, animated: true)
             return
         }
-        RafGramBiometricGate.run(reason: "فتح الخزنة") { [weak self] in
+        RafGramBiometricGate.run(reason: "فتح الحفظ") { [weak self] in
             self?.authenticated = true
             self?.reloadEntries()
         }
@@ -736,7 +769,7 @@ final class RafGramArchiveViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "e") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "e")
         if !authenticated {
-            cell.textLabel?.text = "الخزنة مقفلة"
+            cell.textLabel?.text = "الحفظ مقفل"
             cell.detailTextLabel?.text = nil
         } else if entries.isEmpty {
             cell.textLabel?.text = "لا شيء محفوظ بعد"
@@ -759,7 +792,7 @@ final class RafGramArchiveViewController: UITableViewController {
         tableView.deselectRow(at: indexPath, animated: true)
         guard authenticated, !entries.isEmpty else { return }
         let e = entries[indexPath.row]
-        RafGramBiometricGate.run(reason: "تصدير من الخزنة") { [weak self] in
+        RafGramBiometricGate.run(reason: "تصدير من الحفظ") { [weak self] in
             self?.shareEntry(e)
         }
     }
@@ -785,6 +818,7 @@ final class RafGramFontViewController: UITableViewController {
     private var prefs: RafGramFontPrefs { RafGramStore.shared.fontPrefs }
     init() { super.init(style: .insetGrouped); title = "الخط" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
 
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
@@ -886,12 +920,13 @@ final class RafGramFontViewController: UITableViewController {
 final class RafGramProxyPoolViewController: UITableViewController {
     init() { super.init(style: .insetGrouped); title = "البروكسيات" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section == 0 ? "الحالة" : "بروكسياتي المستوردة"
+        section == 0 ? "الحالة" : "قائمة تيليغرام الأصلية"
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        section == 1 ? "استورد فقط بروكسيات تثق بها؛ صاحب البروكسي يرى عناوين اتصالك. لا بروكسيات عامة مجهولة افتراضياً، والسر يبقى على جهازك فقط." : nil
+        section == 1 ? "هذه نفس قائمة بروكسيات تيليغرام، مو قائمة منفصلة؛ الحذف هنا يحذف منها أيضاً. استورد فقط بروكسيات تثق بها؛ صاحب البروكسي يرى عناوين اتصالك." : nil
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         section == 0 ? 2 : max(RafGramProxyPool.shared.entries.count, 1)
@@ -946,6 +981,7 @@ final class RafGramWallpaperViewController: UITableViewController, UIImagePicker
     private var prefs: RafGramWallpaperPrefs { RafGramStore.shared.wallpaper() }
     init() { super.init(style: .insetGrouped); title = "الخلفية" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         section == 0 ? "معاينة فورية" : "التحكم"

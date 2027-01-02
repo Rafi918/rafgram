@@ -1,0 +1,290 @@
+--- a/submodules/TelegramCore/Sources/Network/Network.swift
++++ b/submodules/TelegramCore/Sources/Network/Network.swift
+@@ -1137,6 +1137,99 @@
+                 finish(nil)
+             })
+         }
++        // Native ProxySettings is the proxy list. Old RafGram pool entries
++        // are copied in once, then the health cache follows the native list.
++        let _ = (accountManager.sharedData(keys: [SharedDataKeys.proxySettings]) |> take(1)).startStandalone(next: { sharedData in
++            var settings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? ProxySettings.defaultSettings
++            var changed = false
++            for entry in RafGramProxyPool.shared.legacyEntriesForNativeMigration {
++                let connection: ProxyServerConnection?
++                if entry.kind == .socks5 {
++                    connection = .socks5(username: entry.username, password: entry.password)
++                } else if let secret = MTProxySecret.parse(entry.secretHex) {
++                    connection = .mtp(secret: secret.serialize())
++                } else {
++                    connection = nil
++                }
++                guard let connection else { continue }
++                let server = ProxyServerSettings(host: entry.server, port: Int32(entry.port), connection: connection)
++                if !settings.servers.contains(server) {
++                    settings.servers.append(server)
++                    changed = true
++                }
++            }
++            if changed {
++                let snapshot = settings
++                let _ = updateProxySettingsInteractively(accountManager: accountManager) { _ in snapshot }.startStandalone()
++            }
++            var adopted: [RafGramProxyEntry] = []
++            var activeId: String?
++            for server in settings.servers {
++                let entry: RafGramProxyEntry
++                switch server.connection {
++                case let .socks5(username, password):
++                    entry = RafGramProxyEntry(kind: .socks5, server: server.host, port: Int(server.port), secretHex: "", username: username, password: password, label: server.host)
++                case let .mtp(secret):
++                    let hex = secret.map { String(format: "%02x", $0) }.joined()
++                    entry = RafGramProxyEntry(kind: .mtproto, server: server.host, port: Int(server.port), secretHex: hex, label: server.host)
++                case .web:
++                    continue
++                }
++                adopted.append(entry)
++                if settings.enabled, settings.activeServer == server {
++                    activeId = entry.id
++                }
++            }
++            RafGramProxyPool.shared.adoptNativeServers(adopted, activeId: activeId)
++        })
++        RafGramProxyPool.shared.publishNative = {
++            let entries = RafGramProxyPool.shared.entries
++            let activeId = RafGramProxyPool.shared.activeId
++            let _ = updateProxySettingsInteractively(accountManager: accountManager) { current in
++                var updated = current
++                for entry in entries {
++                    let connection: ProxyServerConnection?
++                    if entry.kind == .socks5 {
++                        connection = .socks5(username: entry.username, password: entry.password)
++                    } else if let secret = MTProxySecret.parse(entry.secretHex) {
++                        connection = .mtp(secret: secret.serialize())
++                    } else {
++                        connection = nil
++                    }
++                    guard let connection else { continue }
++                    let server = ProxyServerSettings(host: entry.server, port: Int32(entry.port), connection: connection)
++                    if !updated.servers.contains(server) {
++                        updated.servers.append(server)
++                    }
++                    if entry.id == activeId {
++                        updated.activeServer = server
++                        updated.enabled = true
++                    }
++                }
++                return updated
++            }.startStandalone()
++        }
++        RafGramProxyPool.shared.removeNative = { entry in
++            let _ = updateProxySettingsInteractively(accountManager: accountManager) { current in
++                var updated = current
++                updated.servers.removeAll { server in
++                    guard server.host == entry.server, Int(server.port) == entry.port else { return false }
++                    switch server.connection {
++                    case let .socks5(username, password):
++                        return entry.kind == .socks5 && username == entry.username && password == entry.password
++                    case let .mtp(secret):
++                        return entry.kind == .mtproto && secret.map { String(format: "%02x", $0) }.joined() == entry.secretHex.lowercased()
++                    case .web:
++                        return false
++                    }
++                }
++                if let active = updated.activeServer, !updated.servers.contains(active) {
++                    updated.activeServer = nil
++                    updated.enabled = false
++                }
++                return updated
++            }.startStandalone()
++        }
+         RafGramProxyWatchdog.shared.start()
+     }
+     
+--- a/submodules/AccountUtils/Sources/AccountUtils.swift
++++ b/submodules/AccountUtils/Sources/AccountUtils.swift
+@@ -10,21 +10,34 @@
+ // is raised only while some account has the switch on. The real Add
+ // Account gate is settingsAddAccountLimit / the legacy .addAccount,
+ // both bound to the current account's switch in patch 0008/0012.
++private let rafGramAccountLimitLock = NSLock()
++private var rafGramAccountLimitCache: (stamp: TimeInterval, on: Bool)?
++private let rafGramAccountDefaults: [UserDefaults] = [UserDefaults(suiteName: "group.me.devrafi.rafgram"), UserDefaults.standard].compactMap { $0 }
++
+ private var rafGramUnlimitedAccountsOn: Bool {
+-    let suite = UserDefaults(suiteName: "group.me.devrafi.rafgram")
+-    for defaults in [suite, UserDefaults.standard].compactMap({ $0 }) {
+-        for (key, value) in defaults.dictionaryRepresentation() {
+-            if key.hasPrefix("rafgram.") && key.hasSuffix(".unlimitedAccounts"),
+-               (value as? NSNumber)?.boolValue == true {
+-                return true
+-            }
++    rafGramAccountLimitLock.lock()
++    if let cached = rafGramAccountLimitCache, Date().timeIntervalSince1970 - cached.stamp < 2 {
++        rafGramAccountLimitLock.unlock()
++        return cached.on
++    }
++    rafGramAccountLimitLock.unlock()
++    var on = false
++    for defaults in rafGramAccountDefaults { for (key, value) in defaults.dictionaryRepresentation() {
++        if key.hasPrefix("rafgram.") && key.hasSuffix(".unlimitedAccounts"),
++           (value as? NSNumber)?.boolValue == true {
++            on = true
++            break
+         }
+     }
++    }
+-    return false
++    rafGramAccountLimitLock.lock()
++    rafGramAccountLimitCache = (Date().timeIntervalSince1970, on)
++    rafGramAccountLimitLock.unlock()
++    return on
+ }
+ 
+-public var maximumNumberOfAccounts: Int { rafGramUnlimitedAccountsOn ? 100 : 3 }
+-public var maximumPremiumNumberOfAccounts: Int { rafGramUnlimitedAccountsOn ? 100 : 4 }
++public var maximumNumberOfAccounts: Int { rafGramUnlimitedAccountsOn ? 999 : 3 }
++public var maximumPremiumNumberOfAccounts: Int { rafGramUnlimitedAccountsOn ? 999 : 4 }
+ 
+ public func activeAccountsAndPeers(context: AccountContext, includePrimary: Bool = false) -> Signal<((AccountContext, EnginePeer)?, [(AccountContext, EnginePeer, Int32)]), NoError> {
+     let sharedContext = context.sharedContext
+--- a/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
++++ b/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
+@@ -266,7 +266,7 @@
+ /// (outside the test environment) or any other non-test account is Premium; test accounts are not counted. `count` is
+ /// what the limit screen shows.
+ /// RafGram: `unlimitedAccounts` (its switch, read by the caller for the
+-/// current account) raises the local cap to 100; off keeps 3/4 exactly.
++/// current account) raises the local cap to 999; off keeps 3/4 exactly.
+ /// SettingsModel stays Foundation-only, so the switch arrives as a value.
+ public func settingsAddAccountLimit(current: SettingsAccountKind, others: [SettingsAccountKind], unlimitedAccounts: Bool = false) -> (count: Int, limit: Int, reached: Bool) {
+     var limit = 3
+@@ -281,7 +281,7 @@
+         count += 1
+     }
+     if unlimitedAccounts {
+-        limit = 100
++        limit = 999
+     }
+     return (count, limit, count >= limit)
+ }
+--- a/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift
++++ b/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift
+@@ -122,7 +122,7 @@
+         XCTAssertEqual(settingsAddAccountLimit(current: SettingsAccountKind(isPremium: true, isTest: true), others: [free, free]).reached, true)
+         // RafGram unlimitedAccounts raises the local cap; off keeps 3/4.
+         XCTAssertEqual(settingsAddAccountLimit(current: free, others: [free, free, free, free], unlimitedAccounts: true).reached, false)
+-        XCTAssertEqual(settingsAddAccountLimit(current: free, others: [free, free, free, free], unlimitedAccounts: true).limit, 100)
++        XCTAssertEqual(settingsAddAccountLimit(current: free, others: [free, free, free, free], unlimitedAccounts: true).limit, 999)
+         XCTAssertEqual(settingsAddAccountLimit(current: free, others: [free, free, free, free]).reached, true)
+     }
+ 
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+@@ -215,6 +215,7 @@
+             // which may use Postbox; this screen may not.
+             rafGramWireTools(account: context.account)
+             let rafGramSettings = RafGramSettingsViewController(addAccountAction: { [weak self] in self?.context.sharedContext.beginNewAuth(testingEnvironment: self?.context.account.testingEnvironment ?? false) })
++            rafGramWireAccounts(context: context)
+             RafGramWave2Tools.installToolsButton(on: rafGramSettings)
+             self.present(UINavigationController(rootViewController: rafGramSettings), animated: true)
+         case .dataAndStorage:
+@@ -447,3 +448,44 @@
+         }))
+     }
+ }
++
++private var rafGramAccountIds: [Int64: AccountRecordId] = [:]
++
++private func rafGramWireAccounts(context: AccountContext) {
++    RafGramAccountsBridge.refresh = { done in
++        let _ = (activeAccountsAndPeers(context: context, includePrimary: true)
++        |> take(1)
++        |> deliverOnMainQueue).start(next: { primary, others in
++            var rows: [RafGramAccountRow] = []
++            rafGramAccountIds.removeAll()
++            let sleeping = RafGramAccountsBridge.sleepingIds()
++            func append(_ account: AccountContext, _ peer: EnginePeer, _ unread: Int32, primary: Bool) {
++                let id = peer.id.toInt64()
++                rafGramAccountIds[id] = account.account.id
++                let username = peer.addressName ?? ""
++                let title = username.isEmpty ? "حساب" : username
++                rows.append(RafGramAccountRow(recordId: id, title: title, username: username, unread: unread, isPrimary: primary, sleeping: !primary && sleeping.contains(id)))
++                let keep = primary || !(sleeping.contains(id))
++                account.account.network.shouldKeepConnection.set(.single(keep))
++                if primary && sleeping.contains(id) { RafGramAccountsBridge.setSleepingLocal(id, false) }
++            }
++            if let primary {
++                append(primary.0, primary.1, others.first(where: { $0.1.id == primary.1.id })?.2 ?? 0, primary: true)
++            }
++            for item in others where item.1.id != primary?.1.id {
++                append(item.0, item.1, item.2, primary: false)
++            }
++            RafGramAccountsBridge.snapshot = rows
++            done()
++        })
++    }
++    RafGramAccountsBridge.list = { RafGramAccountsBridge.snapshot }
++    RafGramAccountsBridge.switchTo = { peerId in
++        guard let recordId = rafGramAccountIds[peerId] else { return }
++        context.sharedContext.switchToAccount(id: recordId, fromSettingsController: nil, withChatListController: nil)
++    }
++    RafGramAccountsBridge.setSleeping = { peerId, sleeping in
++        RafGramAccountsBridge.setSleepingLocal(peerId, sleeping)
++        RafGramAccountsBridge.refresh?({})
++    }
++}
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+@@ -114,6 +114,7 @@
+             rafGramSettings.addAccountAction = { [weak self] in
+                 self?.context.sharedContext.beginNewAuth(testingEnvironment: self?.context.account.testingEnvironment ?? false)
+             }
++            rafGramWireAccounts(context: self.context)
+             RafGramWave2Tools.installToolsButton(on: rafGramSettings)
+             // RafGramSettingsViewController is a plain
+             // UITableViewController, not a Display ViewController:
+@@ -426,3 +427,44 @@
+         }))
+     }
+ }
++
++private var rafGramAccountIds: [Int64: AccountRecordId] = [:]
++
++private func rafGramWireAccounts(context: AccountContext) {
++    RafGramAccountsBridge.refresh = { done in
++        let _ = (activeAccountsAndPeers(context: context, includePrimary: true)
++        |> take(1)
++        |> deliverOnMainQueue).start(next: { primary, others in
++            var rows: [RafGramAccountRow] = []
++            rafGramAccountIds.removeAll()
++            let sleeping = RafGramAccountsBridge.sleepingIds()
++            func append(_ account: AccountContext, _ peer: EnginePeer, _ unread: Int32, primary: Bool) {
++                let id = peer.id.toInt64()
++                rafGramAccountIds[id] = account.account.id
++                let username = peer.addressName ?? ""
++                let title = username.isEmpty ? "حساب" : username
++                rows.append(RafGramAccountRow(recordId: id, title: title, username: username, unread: unread, isPrimary: primary, sleeping: !primary && sleeping.contains(id)))
++                let keep = primary || !(sleeping.contains(id))
++                account.account.network.shouldKeepConnection.set(.single(keep))
++                if primary && sleeping.contains(id) { RafGramAccountsBridge.setSleepingLocal(id, false) }
++            }
++            if let primary {
++                append(primary.0, primary.1, others.first(where: { $0.1.id == primary.1.id })?.2 ?? 0, primary: true)
++            }
++            for item in others where item.1.id != primary?.1.id {
++                append(item.0, item.1, item.2, primary: false)
++            }
++            RafGramAccountsBridge.snapshot = rows
++            done()
++        })
++    }
++    RafGramAccountsBridge.list = { RafGramAccountsBridge.snapshot }
++    RafGramAccountsBridge.switchTo = { peerId in
++        guard let recordId = rafGramAccountIds[peerId] else { return }
++        context.sharedContext.switchToAccount(id: recordId, fromSettingsController: nil, withChatListController: nil)
++    }
++    RafGramAccountsBridge.setSleeping = { peerId, sleeping in
++        RafGramAccountsBridge.setSleepingLocal(peerId, sleeping)
++        RafGramAccountsBridge.refresh?({})
++    }
++}

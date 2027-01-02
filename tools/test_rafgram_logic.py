@@ -99,6 +99,63 @@ def should_offer_message_translate(text, detected, target, secret):
     return detected != target
 
 
+def account_limit(unlimited):
+    return 999 if unlimited else 3
+
+
+def can_sleep(is_primary, awake_count, waking, awake_limit=5):
+    if is_primary:
+        return False
+    if waking:
+        return awake_count < awake_limit
+    return awake_count > 1
+
+
+def health_score(handshake_ms, failures):
+    if failures >= 3:
+        return 1_000_000
+    if handshake_ms is None:
+        return 100_000 + failures * 1_000
+    return handshake_ms + failures * 250
+
+
+def race_skips(force, circuit_open, last_ok_age):
+    if force:
+        return False
+    return (not circuit_open) and last_ok_age is not None and last_ok_age < 600
+
+
+def apply_settings_link(features, wired, risky):
+    return [f for f in features if f in wired and f not in risky]
+
+
+def test_settings_share_link_rules():
+    wired = {"cleanLinks", "ghostRead"}
+    risky = {"ghostRead"}
+    assert apply_settings_link(["cleanLinks", "ghostRead", "unknown"], wired, risky) == ["cleanLinks"]
+
+
+def test_connection_health_and_race():
+    assert health_score(80, 0) < health_score(200, 0)
+    assert health_score(80, 1) > health_score(80, 0)
+    assert health_score(None, 0) > health_score(400, 0)
+    assert health_score(10, 3) == 1_000_000
+    assert race_skips(False, False, 30)
+    assert not race_skips(True, False, 30)
+    assert not race_skips(False, True, 30)
+    assert not race_skips(False, False, None)
+
+
+def test_account_and_proxy_rules():
+    assert account_limit(False) == 3
+    assert account_limit(True) == 999
+    assert not can_sleep(True, 2, False)
+    assert can_sleep(False, 2, False)
+    assert not can_sleep(False, 1, False)
+    assert not can_sleep(False, 5, True)
+    assert can_sleep(False, 4, True)
+
+
 def test_chat_open_and_deleted_and_translate_gates():
     # Lock and hidden off: a normal tap never asks for authentication.
     assert not needs_authentication(False, False, {1}, {2}, 1)
@@ -138,4 +195,7 @@ if __name__ == "__main__":
     test_keywords_and_links()
     test_translation_rules()
     test_chat_open_and_deleted_and_translate_gates()
+    test_account_and_proxy_rules()
+    test_connection_health_and_race()
+    test_settings_share_link_rules()
     print("LOGIC TESTS PASS")

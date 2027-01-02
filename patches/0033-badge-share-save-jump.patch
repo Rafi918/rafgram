@@ -1,0 +1,172 @@
+diff --git a/submodules/TelegramUI/Sources/ApplicationContext.swift b/submodules/TelegramUI/Sources/ApplicationContext.swift
+--- a/submodules/TelegramUI/Sources/ApplicationContext.swift
++++ b/submodules/TelegramUI/Sources/ApplicationContext.swift
+@@ -33,6 +33,7 @@
+ import MinimizedContainer
+ import BrowserUI
+ import NewsFeedSupport
++import RafGramKit
+ 
+ final class UnauthorizedApplicationContext {
+     let sharedContext: SharedAccountContextImpl
+@@ -137,10 +138,18 @@
+     }
+     
+     var applicationBadge: Signal<Int32, NoError> {
+-        return renderedTotalUnreadCount(accountManager: self.context.sharedContext.accountManager, engine: self.context.engine)
++        let primary = renderedTotalUnreadCount(accountManager: self.context.sharedContext.accountManager, engine: self.context.engine)
+         |> map {
+             $0.0
+         }
++        let accountPeerId = self.context.account.peerId.toInt64()
++        guard RafGramStore.shared.isOn(.allAccounts, accountPeerId: accountPeerId) else {
++            return primary
++        }
++        return combineLatest(primary, activeAccountsAndPeers(context: self.context, includePrimary: false))
++        |> map { count, pair in
++            count + pair.1.reduce(Int32(0)) { $0 + $1.2 }
++        }
+     }
+     
+     let isReady = Promise<Bool>()
+diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
+--- a/submodules/TelegramUI/Sources/AppDelegate.swift
++++ b/submodules/TelegramUI/Sources/AppDelegate.swift
+@@ -2734,6 +2734,12 @@
+     }
+     
+     func handleOpenURL(_ url: URL) {
++        // Settings links stay on the rafgram scheme. Rewriting them to
++        // tg:// would hand them to Telegram's parser, which does not know them.
++        if url.scheme?.lowercased() == "rafgram", url.host?.lowercased() == "settings" {
++            _ = RafGramWave3.applySettingsShareLink(url.absoluteString)
++            return
++        }
+         // RafGram: rafgram:// is an alias of tg:// (the downstream
+         // parser only knows tg://), so rafgram://proxy?...,
+         // rafgram://resolve?... etc. behave exactly like tg:// ones.
+diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+--- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
++++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+@@ -1264,6 +1264,18 @@
+             })))
+         }
+ 
++        if messages.count == 1, messages[0].id.peerId.namespace != Namespaces.Peer.SecretChat,
++           RafGramStore.shared.isOn(.saveToFiles, accountPeerId: context.account.peerId.toInt64()),
++           let file = messages[0].media.compactMap({ $0 as? TelegramMediaFile }).first,
++           let path = context.engine.resources.completedResourcePath(id: EngineMediaResource.Id(file.resource.id)) {
++            actions.append(.action(ContextMenuActionItem(text: "حفظ بالملفات", icon: { theme in
++                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.contextMenu.primaryColor)
++            }, action: { _, f in
++                RafGramSaveToFiles.present(path: path)
++                f(.default)
++            })))
++        }
++
+         if messages.count == 1, canStopOwnLiveLocation(message: message, timestamp: Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)) {
+             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Map_StopLiveLocation, icon: { theme in
+                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/LocationOff"), color: theme.actionSheet.primaryTextColor)
+diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/TelegramCore/Sources/Network/Network.swift
+--- a/submodules/TelegramCore/Sources/Network/Network.swift
++++ b/submodules/TelegramCore/Sources/Network/Network.swift
+@@ -1098,14 +1098,20 @@
+             }
+         }
+         Network.rafGramWatchdogDisposable?.dispose()
++        let waitingFlag = RafGramNetworkWaitFlag()
+         Network.rafGramWatchdogDisposable = (self.connectionStatus |> deliverOnMainQueue).startStandalone(next: { status in
+             switch status {
+             case .online:
+                 RafGramProxyWatchdog.shared.noteProgress()
++                waitingFlag.sawWaiting = false
+             case .updating, .connecting:
+                 RafGramProxyWatchdog.shared.noteUpdating()
++                if waitingFlag.sawWaiting {
++                    waitingFlag.sawWaiting = false
++                    RafGramProxyPool.shared.raceIfNeeded()
++                }
+             case .waitingForNetwork:
+-                break
++                waitingFlag.sawWaiting = true
+             }
+         })
+         RafGramProxyPool.shared.probeDirect = { [weak network] completion in
+diff --git a/submodules/AccountContext/Sources/ChatController.swift b/submodules/AccountContext/Sources/ChatController.swift
+--- a/submodules/AccountContext/Sources/ChatController.swift
++++ b/submodules/AccountContext/Sources/ChatController.swift
+@@ -1282,6 +1282,7 @@
+     
+     func performScrollToTop() -> Bool
+     func scrollToEndOfHistory()
++    func scrollToStartOfHistory()
+     func transferScrollingVelocity(_ velocity: CGFloat)
+     func updateIsScrollingLockedAtTop(isScrollingLockedAtTop: Bool)
+     /// The history's scroll engine when it scrolls on CoreList's (an embedded chat in a profile tab, which the profile
+diff --git a/submodules/TelegramUI/Sources/ChatControllerScrollToPointInHistory.swift b/submodules/TelegramUI/Sources/ChatControllerScrollToPointInHistory.swift
+--- a/submodules/TelegramUI/Sources/ChatControllerScrollToPointInHistory.swift
++++ b/submodules/TelegramUI/Sources/ChatControllerScrollToPointInHistory.swift
+@@ -12,6 +12,10 @@
+     public func scrollToEndOfHistory() {
+         self.scrollToEndOfHistory(startOfTallLastMessage: false)
+     }
++
++    public func scrollToStartOfHistory() {
++        self.chatDisplayNode.historyNode.scrollToStartOfHistory()
++    }
+     
+     // `startOfTallLastMessage`: the go-down button's scroll (`ChatHistoryListNodeImpl.scrollToEndOfHistory(startOfTallLastMessage:)`).
+     func scrollToEndOfHistory(startOfTallLastMessage: Bool) {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenOpenChat.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenOpenChat.swift
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenOpenChat.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenOpenChat.swift
+@@ -5,6 +5,7 @@
+ import SwiftSignalKit
+ import TelegramCore
+ import PeerInfoPaneNode
++import RafGramKit
+ 
+ extension PeerInfoScreenNode {
+     func openChatWithMessageSearch() {
+@@ -52,6 +53,15 @@
+         }
+     }
+ 
++    func openChatAtStart() {
++        guard RafGramStore.shared.isOn(.jumpToFirstMessage, accountPeerId: self.context.account.peerId.toInt64()) else { return }
++        if let peer = self.data?.peer, let navigationController = (self.controller?.navigationController as? NavigationController) {
++            self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(peer), keepStack: .default, completion: { chatController in
++                chatController.scrollToStartOfHistory()
++            }))
++        }
++    }
++
+     func openChatForTranslation() {
+         if let peer = self.data?.peer, let navigationController = (self.controller?.navigationController as? NavigationController) {
+             self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(peer), keepStack: .default, changeColors: false))
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
+@@ -15,6 +15,7 @@
+ import WalletContext
+ import WalletSendScreen
+ import PeerInfoData
++import RafGramKit
+ 
+ extension PeerInfoScreenNode {
+     func performButtonAction(key: PeerInfoHeaderButtonKey, buttonNode: PeerInfoHeaderButtonNode?, gesture: ContextGesture?) {
+@@ -460,6 +461,14 @@
+                         self?.openChatWithMessageSearch()
+                     })))
+                 }
++                if RafGramStore.shared.isOn(.jumpToFirstMessage, accountPeerId: self.context.account.peerId.toInt64()) {
++                    items.append(.action(ContextMenuActionItem(text: "أول رسالة", icon: { theme in
++                        generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Search"), color: theme.contextMenu.primaryColor)
++                    }, action: { [weak self] _, f in
++                        f(.dismissWithoutContent)
++                        self?.openChatAtStart()
++                    })))
++                }
+                 
+                 var hasDiscussion = false
+                 if case let .channel(channel) = chatPeer {

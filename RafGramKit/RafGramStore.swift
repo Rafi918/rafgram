@@ -104,7 +104,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .ghostSendRead: return "مقروء عند الرد فقط"
         case .stripExif: return "مسح بيانات الصور"
         case .cleanLinks: return "نسخ رابط نظيف"
-        case .biometricVault: return "قفل الخزنة"
+        case .biometricVault: return "قفل الحفظ"
         }
     }
 
@@ -180,7 +180,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .ghostSendRead: return "تأكيد القراءة يصل فقط بعد أن ترد في المحادثة"
         case .stripExif: return "إزالة الموقع وبيانات الكاميرا قبل إرسال الصور"
         case .cleanLinks: return "نسخ الروابط بعد حذف معاملات التتبع"
-        case .biometricVault: return "بصمة أو رمز قبل فتح الخزنة أو تصديرها"
+        case .biometricVault: return "بصمة أو رمز قبل فتح الحفظ أو تصديره"
         }
     }
 
@@ -218,7 +218,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .ghostSendRead: return "Read on reply only"
         case .stripExif: return "Strip photo metadata"
         case .cleanLinks: return "Copy clean link"
-        case .biometricVault: return "Lock vault"
+        case .biometricVault: return "Lock saved"
         case .keywordFilters: return "Keyword filters"
         case .bookmarks: return "Bookmarks"
         case .unlimitedPins: return "Unlimited pins"
@@ -236,7 +236,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .ghostStories: return "Watch stories without registering a view"
         case .keepDeleted: return "Deleted messages stay visible in place for you"
         case .keepEdited: return "See the text before and after editing"
-        case .saveViewOnce: return "View-once media is saved to your vault"
+        case .saveViewOnce: return "View-once media is kept in Saved"
         case .saveRestricted: return "Save and forward restricted content"
         case .proxyWatchdog: return "Fixes getting stuck on “Updating” automatically"
         case .hideSponsored: return "Hide sponsored messages in channels"
@@ -281,7 +281,9 @@ public enum RafGramFeature: String, CaseIterable {
          .ghostSendRead, .stripExif, .cleanLinks, .biometricVault,
          .keywordFilters, .bookmarks, .unlimitedPins, .unlimitedFolders,
          .streamerMode, .decoyPIN, .exportRedaction, .unreadReminder,
-         .voiceToText, .chatCategories].contains(self)
+         .voiceToText, .chatCategories, .allAccounts, .shareSettingsLink,
+         .saveToFiles, .jumpToFirstMessage, .autoTextSuffix, .textStyle,
+         .newAlphabet, .translateVoiceMessages].contains(self)
     }
 
     /// Watchdog, deleted/edited retention, and vault lock default on.

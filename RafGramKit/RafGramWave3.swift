@@ -372,10 +372,10 @@ public extension RafGramWave3 {
         now.timeIntervalSince(unreadSince) >= Double(max(1, prefs.minutes)) * 60
     }
     // Share-settings link: feature raw values only, never secrets/tokens
-    static func settingsShareLink(enabled: [RafGramFeature]) -> String {
+    public static func settingsShareLink(enabled: [RafGramFeature]) -> String {
         "rafgram://settings?f=" + enabled.map(\.rawValue).joined(separator: ",")
     }
-    static func parseSettingsShareLink(_ link: String) -> [RafGramFeature] {
+    public static func parseSettingsShareLink(_ link: String) -> [RafGramFeature] {
         // Bulk form rafgram://settings?f=a,b and the single-row form
         // copied on long press in Settings, rafgram://settings/<feature>.
         if link.hasPrefix("rafgram://settings?f=") {
@@ -388,6 +388,18 @@ public extension RafGramWave3 {
         }
         return []
     }
+
+    /// Applies a shared settings link. Only wired, non-risky switches turn on.
+    /// Secrets, proxy passwords, and risky switches are never applied.
+    @discardableResult
+    public static func applySettingsShareLink(_ link: String) -> Int {
+        var applied = 0
+        for feature in parseSettingsShareLink(link) where feature.isWiredInSettings && !feature.isRisky {
+            RafGramStore.shared.set(feature, on: true)
+            applied += 1
+        }
+        return applied
+    }
     // Foreign numbers: allow own country codes, mute/block the rest
     enum ForeignDecision: Equatable { case allow, mute, block }
     static func foreignDecision(phone: String, ownCountryCodes: [String], mode: ForeignDecision) -> ForeignDecision {
@@ -396,10 +408,28 @@ public extension RafGramWave3 {
         return mode
     }
     // Auto text suffix + text style + new alphabet (outgoing transforms)
-    static func applySuffix(_ text: String, suffix: String) -> String {
+    public static func applySuffix(_ text: String, suffix: String) -> String {
         suffix.isEmpty || text.hasSuffix(suffix) ? text : text + "\n" + suffix
     }
-    enum TextStyle: String, Codable { case plain, bold, italic, mono, strike }
+    public enum TextStyle: String, Codable { case plain, bold, italic, mono, strike }
+    public static func textSuffix() -> String {
+        RafGramDefaults.shared.string(forKey: "rafgram.textSuffix") ?? ""
+    }
+    public static func setTextSuffix(_ value: String) {
+        RafGramDefaults.shared.set(String(value.prefix(80)), forKey: "rafgram.textSuffix")
+    }
+    public static func textStyle() -> TextStyle {
+        TextStyle(rawValue: RafGramDefaults.shared.string(forKey: "rafgram.textStyle") ?? "") ?? .plain
+    }
+    public static func setTextStyle(_ style: TextStyle) {
+        RafGramDefaults.shared.set(style.rawValue, forKey: "rafgram.textStyle")
+    }
+    public static func preciseTimeEnabled() -> Bool {
+        RafGramDefaults.shared.bool(forKey: "rafgram.preciseTime")
+    }
+    public static func setPreciseTime(_ on: Bool) {
+        RafGramDefaults.shared.set(on, forKey: "rafgram.preciseTime")
+    }
     static func applyTextStyle(_ text: String, style: TextStyle) -> String {
         switch style {
         case .plain: return text
@@ -410,7 +440,7 @@ public extension RafGramWave3 {
         }
     }
     /// Decorative alphabet swap for Latin letters (reversible map).
-    static func newAlphabet(_ text: String) -> String {
+    public static func newAlphabet(_ text: String) -> String {
         let from = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
         let to = Array("αβ¢∂εƒghιjκlмηορqяѕтυνωχуzΑΒCDEFGHIJKLMNOPQRSTUVWXYZ")
         guard from.count == to.count else { return text }
