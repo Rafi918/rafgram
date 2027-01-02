@@ -277,10 +277,12 @@ public enum RafGramWave2 {
         // sets first made successful authentication loop forever when
         // the sets were unreadable: auth -> markUnlocked -> re-navigate
         // -> needsAuthentication true again (v0.3.6 device report).
+        // Only unlockedUntil counts here. markUnlocked sets it, so the
+        // post-auth re-navigation proceeds. revealedUntil and the
+        // account-wide revealAllUntil belong to the hidden-chat branch
+        // below: "reveal all hidden" must not open a locked chat.
         lock.lock()
         let sessionLive = sessionActive(unlockedUntil, peerId: peerId, accountPeerId: accountPeerId)
-            || sessionActive(revealedUntil, peerId: peerId, accountPeerId: accountPeerId)
-            || (revealAllUntil[accountPeerId] ?? .distantPast) > Date()
         lock.unlock()
         if sessionLive { return false }
         // No way to authenticate = no gate. Returning true here trapped

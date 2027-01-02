@@ -61,7 +61,9 @@ Status and honest limits: docs/WAVE2_AR.md.
 - 0032 account photos, QR login, connection diagnostics, sleeping
   accounts enforced at startup, call wake window
 - 0033 all-accounts badge, settings share link, save to Files, jump
-  to first message, race after waiting-for-network
+  to first message, race after waiting-for-network. The profile
+  menu uses the already-unwrapped strongSelf, and the existing
+  scrollToStartOfHistory is made public instead of redeclared.
 - 0034 outgoing text options, voice translation, second timestamps
 - 0035 chat-open gate recovery: unreadable privacy sets quarantine
   after successful authentication instead of looping forever; unread
