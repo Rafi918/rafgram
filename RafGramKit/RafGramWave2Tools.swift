@@ -168,48 +168,48 @@ public final class RafGramSuperSearch {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else { completion([]); return }
 
-        var archiveHits: [RafGramSearchHit] = []
-        if scope == .all || scope == .deleted || scope == .edited {
-            for entry in RafGramStore.shared.entries() {
-                if scope == .deleted && entry.kind != "deleted" { continue }
-                if scope == .edited && entry.kind != "edited" { continue }
-                let haystack = entry.text + " " + (entry.editedFromText ?? "")
-                let score = RafGramArabic.score(query: trimmed, candidate: haystack)
-                guard score > 0 else { continue }
-                var hit = RafGramSearchHit(
-                    peerId: entry.peerId, messageId: entry.messageId,
-                    peerTitle: entry.kind == "deleted" ? "محذوفة محفوظة" : "معدّلة محفوظة",
-                    text: entry.text, timestamp: Int32(entry.capturedAt.timeIntervalSince1970),
-                    kind: entry.kind, editedFromText: entry.editedFromText)
-                hit.score = score
-                archiveHits.append(hit)
-            }
-        }
-
-        func finish(_ messageHits: [RafGramSearchHit]) {
-            var byKey: [String: RafGramSearchHit] = [:]
-            // Bounded work even if a provider returns an unbounded list;
-            // archive hits are already local and scored above.
-            for var hit in Array(messageHits.prefix(1000)) + archiveHits {
-                if hit.score == 0 {
-                    hit.score = RafGramArabic.score(query: trimmed, candidate: hit.text)
+        DispatchQueue.global(qos: .userInitiated).async {
+            var archiveHits: [RafGramSearchHit] = []
+            if scope == .all || scope == .deleted || scope == .edited {
+                for entry in RafGramStore.shared.entries() {
+                    if scope == .deleted && entry.kind != "deleted" { continue }
+                    if scope == .edited && entry.kind != "edited" { continue }
+                    let haystack = entry.text + " " + (entry.editedFromText ?? "")
+                    let score = RafGramArabic.score(query: trimmed, candidate: haystack)
+                    guard score > 0 else { continue }
+                    var hit = RafGramSearchHit(
+                        peerId: entry.peerId, messageId: entry.messageId,
+                        peerTitle: entry.kind == "deleted" ? "محذوفة محفوظة" : "معدّلة محفوظة",
+                        text: entry.text, timestamp: Int32(entry.capturedAt.timeIntervalSince1970),
+                        kind: entry.kind, editedFromText: entry.editedFromText)
+                    hit.score = score
+                    archiveHits.append(hit)
                 }
-                guard hit.score > 0 else { continue }
-                let key = "\(hit.peerId):\(hit.messageId):\(hit.kind)"
-                if let existing = byKey[key], existing.score >= hit.score { continue }
-                byKey[key] = hit
             }
-            let sorted = byKey.values.sorted {
-                $0.score != $1.score ? $0.score > $1.score : $0.timestamp > $1.timestamp
-            }
-            DispatchQueue.main.async { completion(Array(sorted.prefix(RafGramSuperSearch.maxHits))) }
-        }
 
-        guard scope == .all || scope == .messages, let provider = localMessageProvider else {
-            finish([])
-            return
+            func finish(_ messageHits: [RafGramSearchHit]) {
+                var byKey: [String: RafGramSearchHit] = [:]
+                for var hit in Array(messageHits.prefix(1000)) + archiveHits {
+                    if hit.score == 0 {
+                        hit.score = RafGramArabic.score(query: trimmed, candidate: hit.text)
+                    }
+                    guard hit.score > 0 else { continue }
+                    let key = "\(hit.peerId):\(hit.messageId):\(hit.kind)"
+                    if let existing = byKey[key], existing.score >= hit.score { continue }
+                    byKey[key] = hit
+                }
+                let sorted = byKey.values.sorted {
+                    $0.score != $1.score ? $0.score > $1.score : $0.timestamp > $1.timestamp
+                }
+                DispatchQueue.main.async { completion(Array(sorted.prefix(RafGramSuperSearch.maxHits))) }
+            }
+
+            guard scope == .all || scope == .messages, let provider = self.localMessageProvider else {
+                finish([])
+                return
+            }
+            provider(RafGramArabic.queryVariants(trimmed)) { hits in finish(hits) }
         }
-        provider(RafGramArabic.queryVariants(trimmed)) { hits in finish(hits) }
     }
 }
 

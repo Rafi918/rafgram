@@ -1,0 +1,20 @@
+diff --git a/Telegram/BUILD b/Telegram/BUILD
+index a73099a2..c3024bbf 100644
+--- a/Telegram/BUILD
++++ b/Telegram/BUILD
+@@ -2072,12 +2072,10 @@ ios_application(
+     extensions = select({
+         ":disableExtensionsSetting": [],
+         "//conditions:default": [
+-            # RafGram free-signing build: ShareExtension is essential and
+-            # always kept; NotificationService kept for notifications.
+-            # Broadcast/Intents/NotificationContent/Widget stripped to save
+-            # App IDs (7 -> 3). See docs/EXTENSIONS_AR.md.
++            # RafGram free-signing build: ShareExtension stays. Notification
++            # Service needs APNs and wastes a free App ID, so it is stripped
++            # with the other unused extensions. See docs/EXTENSIONS_AR.md.
+             ":ShareExtension",
+-            ":NotificationServiceExtension" + notificationServiceExtensionVersion,
+         ],
+     }),
+     # Embed the in-repo tgwatch watch app (Telegram/WatchApp) under Watch/ only when

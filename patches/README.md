@@ -44,3 +44,9 @@ Status and honest limits: docs/WAVE2_AR.md.
   stickers confirm first (gifts already confirm natively, excluded)
 - 0023 disable auto-download: one switch in both auto-download
   decisions, before the ad/sticker bypasses native switches miss
+- 0024 free signing: drop NotificationServiceExtension (no APNs)
+- 0025 ghost leaks: TypingDraftStop, voice consume, per-chat
+  overrides, send-as-read
+- 0026 keyword filters, bookmarks, local pins/folders, clean-link
+  copy, EXIF strip, fallback-PIN chat menu
+- 0027 Direct-first failback probe + AccountUtils defaults fallback

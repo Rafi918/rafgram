@@ -1,0 +1,45 @@
+diff --git a/submodules/AccountUtils/Sources/AccountUtils.swift b/submodules/AccountUtils/Sources/AccountUtils.swift
+index d84133d9..bded30ec 100644
+--- a/submodules/AccountUtils/Sources/AccountUtils.swift
++++ b/submodules/AccountUtils/Sources/AccountUtils.swift
+@@ -11,11 +11,13 @@ import AccountContext
+ // Account gate is settingsAddAccountLimit / the legacy .addAccount,
+ // both bound to the current account's switch in patch 0008/0012.
+ private var rafGramUnlimitedAccountsOn: Bool {
+-    let defaults = UserDefaults(suiteName: "group.me.devrafi.rafgram") ?? .standard
+-    for (key, value) in defaults.dictionaryRepresentation() {
+-        if key.hasPrefix("rafgram.") && key.hasSuffix(".unlimitedAccounts"),
+-           (value as? NSNumber)?.boolValue == true {
+-            return true
++    let suite = UserDefaults(suiteName: "group.me.devrafi.rafgram")
++    for defaults in [suite, UserDefaults.standard].compactMap({ $0 }) {
++        for (key, value) in defaults.dictionaryRepresentation() {
++            if key.hasPrefix("rafgram.") && key.hasSuffix(".unlimitedAccounts"),
++               (value as? NSNumber)?.boolValue == true {
++                return true
++            }
+         }
+     }
+     return false
+diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/TelegramCore/Sources/Network/Network.swift
+index d9e93878..14a39f4d 100644
+--- a/submodules/TelegramCore/Sources/Network/Network.swift
++++ b/submodules/TelegramCore/Sources/Network/Network.swift
+@@ -1108,6 +1108,17 @@ public final class Network: NSObject {
+                 break
+             }
+         })
++        RafGramProxyPool.shared.probeDirect = { [weak network] completion in
++            guard let network else { completion(nil); return }
++            let started = Date()
++            let disposable = MTProxyConnectivity.probeDatacenter(with: network.context, datacenterId: network.datacenterId, timeout: 8.0).start(next: { value in
++                let ok = (value as? NSNumber)?.boolValue ?? false
++                completion(ok ? Date().timeIntervalSince(started) * 1000.0 : nil)
++            }, error: { _ in
++                completion(nil)
++            }, completed: {})
++            let _ = disposable
++        }
+         RafGramProxyWatchdog.shared.start()
+     }
+     

@@ -9,8 +9,8 @@
 // chats are excluded by the hooks before anything reaches this file.
 //
 // Honest limits:
-// - Vault media is sealed as one AES-GCM blob in memory (RafGramStore), so
-//   per-item caps are also a memory guard; there is no streaming seal yet.
+// - Vault media is sealed in 256 KB AES-GCM chunks (RafGramStore RGS1),
+//   so a large video is not sealed as one in-memory blob.
 // - Vault usage is tracked in a registry of captures made through here.
 //   Entries archived by older paths (text-only deleted/edited) carry no
 //   media bytes, but a wiped registry underestimates usage until new

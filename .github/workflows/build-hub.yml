@@ -40,7 +40,7 @@ jobs:
     timeout-minutes: 350
     steps:
       - name: Checkout RafGram overlay
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: overlay
 
@@ -92,7 +92,7 @@ jobs:
           git -C upstream status --porcelain | head -50
 
       - name: Cache Bazel
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ~/telegram-bazel-cache
           key: rafgram-bazel-${{ hashFiles('upstream/versions.json', 'upstream/MODULE.bazel.lock') }}
@@ -180,7 +180,7 @@ jobs:
 
       - name: Upload build log on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: RafGram-build-log
           path: artifacts/build.log
@@ -195,7 +195,7 @@ jobs:
           ls -la
 
       - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: RafGram-IPA
           path: |

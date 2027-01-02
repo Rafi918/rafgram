@@ -55,8 +55,13 @@ class SyncServer:
                 auth = self.headers.get("Authorization", "")
                 if auth.startswith("Bearer "):
                     presented = auth[7:].strip()
+                    presented_b = presented.encode()
                     for token, account in server.tokens.items():
-                        if hmac.compare_digest(presented, token):
+                        token_b = token.encode()
+                        if len(presented_b) != len(token_b):
+                            hmac.compare_digest(token_b, token_b)
+                            continue
+                        if hmac.compare_digest(presented_b, token_b):
                             return account
                 return None
 
