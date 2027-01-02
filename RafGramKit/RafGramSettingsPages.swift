@@ -7,14 +7,40 @@ final class RafGramFeatureListViewController: UITableViewController {
     enum Kind { case ghost, vault, appearance, tools, accounts, about }
 
     private let kind: Kind
+    /// Host-injected native add-account flow (beginNewAuth), passed by
+    /// the hub. The accounts page must never show a dead add row: with
+    /// no action wired, the row is hidden instead.
+    private let addAccountAction: (() -> Void)?
     private var lang: RafGramSettingsLanguage { RafGramStore.shared.settingsLanguage }
+
+    /// Every account RafGram has seen on this device (per-account keys
+    /// in its defaults suite), current first. Names/avatars belong to
+    /// the host; until it injects them this screen shows honest masked
+    /// ids and switching stays with Telegram's native account list —
+    /// no fake switch rows.
+    private var knownAccountKeys: [String] {
+        var keys = Set<String>()
+        for key in RafGramDefaults.shared.dictionaryRepresentation().keys {
+            let parts = key.split(separator: ".")
+            if parts.count >= 3, parts[0] == "rafgram", Int64(parts[1]) != nil {
+                keys.insert(String(parts[1]))
+            }
+        }
+        let current = RafGramStore.shared.accountKey
+        if Int64(current) != nil { keys.insert(current) }
+        return keys.sorted { a, b in
+            if a == current { return true }
+            if b == current { return false }
+            return a < b
+        }
+    }
     private func t(_ ar: String, _ en: String) -> String { lang == .ar ? ar : en }
 
     /// Built once: kind never changes, and cellForRow/numberOfRows read
     /// this per cell — rebuilding the array each access taxed scrolling.
     private let rows: [RafGramSettingsViewController.PageRow]
 
-    private static func makeRows(for kind: Kind) -> [RafGramSettingsViewController.PageRow] {
+    private static func makeRows(for kind: Kind, hasAddAccount: Bool) -> [RafGramSettingsViewController.PageRow] {
         switch kind {
         case .ghost:
             return [
@@ -48,15 +74,17 @@ final class RafGramFeatureListViewController: UITableViewController {
                 .feature(.decoyPIN), .navDecoy,
             ]
         case .accounts:
-            return [.addAccount, .feature(.unlimitedAccounts)]
+            // Visible add-account (only when wired) + unlimited switch.
+            return (hasAddAccount ? [.addAccount] : []) + [.feature(.unlimitedAccounts)]
         case .about:
             return [.feature(.proxyWatchdog), .navDiagnostics]
         }
     }
 
-    init(kind: Kind) {
+    init(kind: Kind, addAccountAction: (() -> Void)? = nil) {
         self.kind = kind
-        self.rows = Self.makeRows(for: kind)
+        self.addAccountAction = addAccountAction
+        self.rows = Self.makeRows(for: kind, hasAddAccount: addAccountAction != nil)
         super.init(style: .insetGrouped)
         switch kind {
         case .ghost: title = "وضع الشبح"
@@ -78,14 +106,29 @@ final class RafGramFeatureListViewController: UITableViewController {
         tableView.semanticContentAttribute = rtl
     }
 
+    override func numberOfSections(in tableView: UITableView) -> Int {
+        kind == .accounts ? 2 : 1
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard kind == .accounts else { return nil }
+        return section == 0 ? t("كل حساباتي", "All my accounts") : nil
+    }
+
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        rows.count
+        if kind == .accounts && section == 0 { return max(knownAccountKeys.count, 1) }
+        return rows.count
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch kind {
         case .ghost: return t("مطفأ افتراضياً. لا يعمل في المحادثات السرية.", "Off by default. Secret chats are excluded.")
         case .vault: return t("المحادثات السرية لا تُحفظ.", "Secret chats are never saved.")
+        case .accounts:
+            return section == 1
+                ? t("«حسابات بلا حد» مفعّلة افتراضياً وترفع الحد المحلي فقط — لا بريميوم وهمي. التبديل بين الحسابات من قائمة حسابات تيليغرام الأصلية.",
+                    "Unlimited accounts is on by default and raises the local cap only — no fake Premium. Switch accounts from Telegram's native account list.")
+                : nil
         default: return nil
         }
     }
@@ -96,6 +139,24 @@ final class RafGramFeatureListViewController: UITableViewController {
         cell.accessoryType = .none
         cell.selectionStyle = .default
         cell.textLabel?.textColor = .label
+        if kind == .accounts && indexPath.section == 0 {
+            let keys = knownAccountKeys
+            if keys.isEmpty {
+                cell.textLabel?.text = t("لا حسابات بعد", "No accounts yet")
+                cell.detailTextLabel?.text = nil
+            } else {
+                let key = keys[indexPath.row]
+                let isCurrent = key == RafGramStore.shared.accountKey
+                cell.textLabel?.text = isCurrent
+                    ? t("الحساب الحالي", "Current account")
+                    : t("حساب …\(key.suffix(4))", "Account …\(key.suffix(4))")
+                cell.detailTextLabel?.text = "…\(key.suffix(4))"
+                cell.accessoryType = isCurrent ? .checkmark : .none
+            }
+            cell.selectionStyle = .none
+            return cell
+        }
+        cell.detailTextLabel?.text = nil
         let row = rows[indexPath.row]
         switch row {
         case .feature(let feature):
@@ -180,6 +241,7 @@ final class RafGramFeatureListViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        if kind == .accounts && indexPath.section == 0 { return }
         switch rows[indexPath.row] {
         case .feature, .wipe:
             if case .wipe = rows[indexPath.row] {
@@ -212,7 +274,15 @@ final class RafGramFeatureListViewController: UITableViewController {
         case .navDecoy:
             navigationController?.pushViewController(RafGramDecoyPINViewController(), animated: true)
         case .addAccount:
-            break
+            // Native Telegram add-account flow, injected by the host.
+            // Dismiss/pop first so auth presents cleanly (same as hub).
+            guard let action = addAccountAction else { return }
+            if presentingViewController != nil {
+                dismiss(animated: true) { action() }
+            } else {
+                navigationController?.popViewController(animated: true)
+                action()
+            }
         }
     }
 }

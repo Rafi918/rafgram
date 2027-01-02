@@ -512,7 +512,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             case .tools:
                 vc = RafGramFeatureListViewController(kind: .tools)
             case .accounts:
-                vc = RafGramFeatureListViewController(kind: .accounts)
+                vc = RafGramFeatureListViewController(kind: .accounts, addAccountAction: addAccountAction)
             case .about:
                 vc = RafGramFeatureListViewController(kind: .about)
             case .translate:
@@ -899,64 +899,134 @@ final class RafGramFontViewController: UITableViewController {
 }
 
 
+/// Proxy pool screen: merge many links at once, ranked list, manual
+/// checked pick, explicit Direct. Secrets are never shown.
 final class RafGramProxyPoolViewController: UITableViewController {
     init() { super.init(style: .insetGrouped); title = "البروكسيات" }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        tableView.reloadData()
+    }
+    override func numberOfSections(in tableView: UITableView) -> Int { 3 }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section == 0 ? "الحالة" : "بروكسياتي المستوردة"
+        ["الحالة", "استيراد ودمج", "بروكسياتي بالترتيب"][section]
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        section == 1 ? "استورد فقط بروكسيات تثق بها؛ صاحب البروكسي يرى عناوين اتصالك. لا بروكسيات عامة مجهولة افتراضياً، والسر يبقى على جهازك فقط." : nil
+        section == 2 ? "استورد فقط بروكسيات تثق بها؛ صاحب البروكسي يرى عناوين اتصالك. لا بروكسيات عامة مجهولة افتراضياً، والسر يبقى على جهازك فقط. الترتيب حسب فحص الاتصال الحقيقي، والمتعثر يُوقَف مؤقتاً ثم يُعاد فحصه." : nil
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? 2 : max(RafGramProxyPool.shared.entries.count, 1)
+        switch section {
+        case 0: return 2 // status + explicit Direct
+        case 1: return 3 // paste many, import clipboard, check all
+        default: return max(RafGramProxyPool.shared.entries.count, 1)
+        }
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "p") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "p")
         cell.accessoryType = .none
-        if indexPath.section == 0 {
-            cell.textLabel?.text = indexPath.row == 0 ? RafGramProxyPool.shared.statusAr : "استيراد رابط بروكسي"
-            cell.detailTextLabel?.text = indexPath.row == 0 ? "فحص حقيقي وتبديل تلقائي عند التعليق" : "tg://proxy أو t.me/proxy"
-            cell.selectionStyle = indexPath.row == 0 ? .none : .default
-        } else if RafGramProxyPool.shared.entries.isEmpty {
-            cell.textLabel?.text = "لا بروكسيات بعد"
-            cell.detailTextLabel?.text = "الصق رابط بروكسي تثق به"
-            cell.selectionStyle = .none
-        } else {
-            let e = RafGramProxyPool.shared.ranked[indexPath.row]
-            cell.textLabel?.text = e.maskedLabel
-            cell.detailTextLabel?.text = e.ewmaMs.map { String(format: "%.0f مللي ثانية", $0) } ?? "لم يُفحص بعد"
-            if e.id == RafGramProxyPool.shared.activeId { cell.accessoryType = .checkmark }
-            cell.selectionStyle = .default
+        cell.selectionStyle = .default
+        let pool = RafGramProxyPool.shared
+        switch indexPath.section {
+        case 0:
+            if indexPath.row == 0 {
+                cell.textLabel?.text = pool.statusAr
+                cell.detailTextLabel?.text = "فحص حقيقي وتبديل تلقائي عند التعليق، ورجوع للمباشر إذا كان أسرع"
+                cell.selectionStyle = .none
+            } else {
+                cell.textLabel?.text = "مباشر بدون بروكسي"
+                cell.detailTextLabel?.text = pool.activeId == nil ? "المسار الحالي" : "ارجع للمباشر الآن"
+                if pool.activeId == nil { cell.accessoryType = .checkmark }
+            }
+        case 1:
+            let rows = [
+                ("الصق روابط بروكسي", "رابط أو أكثر — تُدمج وتُزال المكررات"),
+                ("استيراد من الحافظة", "يدمج كل الروابط المنسوخة دفعة واحدة"),
+                ("فحص الكل واختيار الأسرع", "الأسرع المُثبت بالفحص يشتغل، وإلا المباشر"),
+            ]
+            cell.textLabel?.text = rows[indexPath.row].0
+            cell.detailTextLabel?.text = rows[indexPath.row].1
+        default:
+            if pool.entries.isEmpty {
+                cell.textLabel?.text = "لا بروكسيات بعد"
+                cell.detailTextLabel?.text = "الصق روابط بروكسي تثق بها"
+                cell.selectionStyle = .none
+            } else {
+                let e = pool.ranked[indexPath.row]
+                cell.textLabel?.text = "\(indexPath.row + 1). \(e.maskedLabel)"
+                if e.isCircuitOpen {
+                    cell.detailTextLabel?.text = "متوقف مؤقتاً بعد \(e.consecutiveFailures) إخفاقات — يُعاد فحصه لاحقاً"
+                } else if let ms = e.ewmaMs {
+                    cell.detailTextLabel?.text = String(format: "%.0f مللي ثانية", ms)
+                        + (e.consecutiveFailures > 0 ? " · إخفاقات متتالية \(e.consecutiveFailures)" : "")
+                } else {
+                    cell.detailTextLabel?.text = "لم يُفحص بعد — اضغط للفحص والتشغيل"
+                }
+                if e.id == pool.activeId { cell.accessoryType = .checkmark }
+            }
         }
         return cell
     }
+    private func mergeAndReport(_ text: String) {
+        let report = RafGramProxyPool.shared.mergeLinks(text)
+        tableView.reloadData()
+        let alert = UIAlertController(
+            title: "دمج البروكسيات",
+            message: report.statusAr + (report.accepted > 0 ? "\nنفحص الآن ونختار الأسرع المُثبت." : ""),
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "حسناً", style: .default) { _ in
+            if report.accepted > 0 {
+                RafGramProxyPool.shared.activateBest()
+                self.tableView.reloadData()
+            }
+        })
+        present(alert, animated: true)
+    }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if indexPath.section == 0 && indexPath.row == 1 {
-            let alert = UIAlertController(title: "استيراد بروكسي", message: "الصق رابط tg://proxy أو https://t.me/proxy", preferredStyle: .alert)
-            alert.addTextField { $0.placeholder = "رابط البروكسي" }
-            alert.addAction(UIAlertAction(title: "إلغاء", style: .cancel))
-            alert.addAction(UIAlertAction(title: "استيراد وفحص", style: .default) { _ in
-                let text = alert.textFields?.first?.text ?? ""
-                if RafGramProxyPool.shared.importLinks(text) > 0 {
-                    RafGramProxyPool.shared.activateBest()
-                }
+        let pool = RafGramProxyPool.shared
+        switch indexPath.section {
+        case 0:
+            if indexPath.row == 1 {
+                pool.activateDirect()
                 tableView.reloadData()
-            })
-            present(alert, animated: true)
-        } else if indexPath.section == 1 && !RafGramProxyPool.shared.entries.isEmpty {
-            RafGramProxyPool.shared.checkAll { tableView.reloadData() }
+            }
+        case 1:
+            switch indexPath.row {
+            case 0:
+                let alert = UIAlertController(
+                    title: "استيراد ودمج بروكسيات",
+                    message: "الصق رابطاً أو أكثر (tg://proxy أو t.me/proxy أو socks)، حتى لو بينها كلام. المكرر يُحذف والجديد يُدمج مع الحالي.",
+                    preferredStyle: .alert)
+                alert.addTextField { $0.placeholder = "روابط البروكسي" }
+                alert.addAction(UIAlertAction(title: "إلغاء", style: .cancel))
+                alert.addAction(UIAlertAction(title: "دمج وفحص", style: .default) { _ in
+                    self.mergeAndReport(alert.textFields?.first?.text ?? "")
+                })
+                present(alert, animated: true)
+            case 1:
+                mergeAndReport(UIPasteboard.general.string ?? "")
+            default:
+                pool.activateBest()
+                tableView.reloadData()
+            }
+        default:
+            guard !pool.entries.isEmpty else { return }
+            let entry = pool.ranked[indexPath.row]
+            pool.activateChecked(id: entry.id) { [weak self] _ in
+                self?.tableView.reloadData()
+            }
         }
     }
     override func tableView(_ tableView: UITableView, commit editingStyle: UITableViewCell.EditingStyle, forRowAt indexPath: IndexPath) {
-        guard editingStyle == .delete, indexPath.section == 1 else { return }
+        guard editingStyle == .delete, indexPath.section == 2,
+              indexPath.row < RafGramProxyPool.shared.entries.count else { return }
         let e = RafGramProxyPool.shared.ranked[indexPath.row]
         RafGramProxyPool.shared.remove(id: e.id)
         tableView.reloadData()
     }
 }
+
 
 final class RafGramWallpaperViewController: UITableViewController, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     private var prefs: RafGramWallpaperPrefs { RafGramStore.shared.wallpaper() }

@@ -9,3 +9,6 @@ handling, stuck-sync detection, and a calm Arabic diagnostics screen in
 Settings showing the active path, DC, handshake time and last failover
 reason. MTProto proxies do not carry call media; SOCKS5 UDP is the call
 path and is checked separately. No bundled public proxy list by default.
+
+Arabic user-facing doc (accounts screen, proxy merge/rank/auto-switch/
+direct failback, honest limits): docs/ACCOUNTS_PROXY_AR.md

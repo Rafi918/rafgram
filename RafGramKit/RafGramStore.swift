@@ -286,7 +286,10 @@ public enum RafGramFeature: String, CaseIterable {
 
     /// Watchdog, deleted/edited retention, and vault lock default on.
     /// Ghost, view-once, restricted save, and sponsored hiding stay OFF.
-    public var defaultOn: Bool { [.proxyWatchdog, .keepDeleted, .keepEdited, .biometricVault].contains(self) }
+    /// Unlimited accounts defaults ON (Nova-style): the local cap is
+    /// raised unless the user explicitly turns the switch off. This is
+    /// a local limit only — no Premium is faked or unlocked.
+    public var defaultOn: Bool { [.proxyWatchdog, .keepDeleted, .keepEdited, .biometricVault, .unlimitedAccounts].contains(self) }
     /// Risky = enabling shows the Telegram-terms warning. Hidden chats
     /// and chat lock are purely local (audit 2027-01-02) and must not
     /// scare the user with a terms warning that does not apply.
@@ -344,6 +347,17 @@ public final class RafGramStore {
         let key = "\(peerId)"
         if accountKey != key {
             accountKey = key
+        }
+        // Materialize the unlimited-accounts default as a real key:
+        // AccountUtils (no RafGramKit dependency) scans raw defaults
+        // for rafgram.<peerId>.unlimitedAccounts, so defaultOn alone
+        // would leave its cap at 3/4. An explicit user OFF is kept.
+        let flagKey = self.key(.unlimitedAccounts, accountKey: key)
+        if defaults.object(forKey: flagKey) == nil {
+            defaults.set(true, forKey: flagKey)
+            flagLock.lock()
+            flagCache[FlagKey(account: key, feature: .unlimitedAccounts)] = true
+            flagLock.unlock()
         }
     }
 
