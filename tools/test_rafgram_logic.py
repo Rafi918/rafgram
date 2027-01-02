@@ -77,10 +77,33 @@ def cache_key(text, source, target, iraqi):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def needs_authentication(lock_on, hidden_on, locked, hidden, peer_id):
+def needs_authentication(
+    lock_on,
+    hidden_on,
+    locked,
+    hidden,
+    peer_id,
+    unlocked=None,
+    revealed=None,
+    reveal_all=False,
+):
+    unlocked = unlocked or set()
+    revealed = revealed or set()
     if not lock_on and not hidden_on:
         return False
-    return (lock_on and peer_id in locked) or (hidden_on and peer_id in hidden)
+    # Only the per-chat unlock session skips the gate. Reveal-all and
+    # per-chat reveal belong to hidden chats and must not open a lock.
+    if peer_id in unlocked:
+        return False
+    is_locked = lock_on and peer_id in locked
+    is_hidden = hidden_on and peer_id in hidden
+    if not is_locked and not is_hidden:
+        return False
+    if is_locked:
+        return True
+    if peer_id in revealed or reveal_all:
+        return False
+    return True
 
 
 def should_mark_deleted(keep_deleted, secret, cloud, incoming_other, already, server_delete):
@@ -161,6 +184,14 @@ def test_chat_open_and_deleted_and_translate_gates():
     assert not needs_authentication(False, False, {1}, {2}, 1)
     assert needs_authentication(True, False, {7}, set(), 7)
     assert not needs_authentication(True, False, {7}, set(), 8)
+    # Unlock session opens the chat after a successful prompt (loop fix).
+    assert not needs_authentication(True, False, {7}, set(), 7, unlocked={7})
+    # Reveal-all hidden must not open a locked chat without a prompt.
+    assert needs_authentication(True, True, {7}, {8}, 7, reveal_all=True)
+    assert needs_authentication(True, True, {7}, {7}, 7, reveal_all=True)
+    # Reveal-all still opens a hidden chat that is not locked.
+    assert not needs_authentication(False, True, set(), {8}, 8, reveal_all=True)
+    assert not needs_authentication(True, True, {7}, {8}, 8, revealed={8})
     # Deleted badge only for a server delete of a cloud message from someone else.
     assert should_mark_deleted(True, False, True, True, False, True)
     assert not should_mark_deleted(True, False, True, True, False, False)  # local removal
