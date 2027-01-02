@@ -154,7 +154,7 @@ diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift 
 +        if messages.count == 1, messages[0].id.peerId.namespace != Namespaces.Peer.SecretChat,
 +           RafGramStore.shared.isOn(.voiceToText, accountPeerId: context.account.peerId.toInt64()),
 +           let file = messages[0].media.first(where: { ($0 as? TelegramMediaFile)?.isVoice == true }) as? TelegramMediaFile,
-+           let path = context.account.postbox.mediaBox.completedResourcePath(file.resource) {
++           let path = context.engine.resources.completedResourcePath(id: EngineMediaResource.Id(file.resource.id)) {
 +            actions.append(.action(ContextMenuActionItem(text: "تحويل إلى نص", icon: { theme in
 +                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Message"), color: theme.contextMenu.primaryColor)
 +            }, action: { _, f in
