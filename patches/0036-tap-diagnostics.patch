@@ -251,20 +251,3 @@ diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.sw
              if measure_isFirstTime {
                  measure_isFirstTime = false
                  #if DEBUG
-diff --git a/submodules/TranslateUI/Sources/ChatTranslation.swift b/submodules/TranslateUI/Sources/ChatTranslation.swift
---- a/submodules/TranslateUI/Sources/ChatTranslation.swift
-+++ b/submodules/TranslateUI/Sources/ChatTranslation.swift
-@@ -415,9 +415,10 @@
-                     return .single(nil)
-                     |> then(
-                         context.account.viewTracker.aroundMessageHistoryViewForLocation(.peer(peerId: peerId, threadId: threadId), index: .upperBound, anchorIndex: .upperBound, count: 32, fixedCombinedReadStates: nil)
--                        |> filter { messageHistoryView -> Bool in
--                            return messageHistoryView.0.entries.count > 1
--                        }
-+                        // Take the first delivered history view. Waiting for
-+                        // more than one entry never completed for a chat with
-+                        // 0 or 1 messages, and patch 0030 starts this
-+                        // subscription on every non-secret chat open.
-                         |> take(1)
-                         |> map { messageHistoryView, _, _ -> ChatTranslationState? in
-                             let messages = messageHistoryView.entries.map(\.message)

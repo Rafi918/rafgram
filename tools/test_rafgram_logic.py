@@ -152,23 +152,6 @@ def apply_settings_link(features, wired, risky):
     return [f for f in features if f in wired and f not in risky]
 
 
-def translation_history_ready(entry_count):
-    # Patch 0030 subscribed every non-secret chat open to a history view
-    # and waited until it had more than one entry. A chat with 0 or 1
-    # messages never satisfied that, so the subscription stayed open.
-    # The tap path now accepts the first delivered view.
-    return entry_count >= 0
-
-
-def test_translation_history_accepts_short_chats():
-    assert translation_history_ready(0)
-    assert translation_history_ready(1)
-    assert translation_history_ready(2)
-    # The old rule dropped these and never completed.
-    assert not (0 > 1)
-    assert not (1 > 1)
-
-
 def test_settings_share_link_rules():
     wired = {"cleanLinks", "ghostRead"}
     risky = {"ghostRead"}
@@ -246,5 +229,4 @@ if __name__ == "__main__":
     test_account_and_proxy_rules()
     test_connection_health_and_race()
     test_settings_share_link_rules()
-    test_translation_history_accepts_short_chats()
     print("LOGIC TESTS PASS")
