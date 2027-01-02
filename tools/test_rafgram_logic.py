@@ -63,7 +63,36 @@ def test_keywords_and_links():
     assert "utm_source" not in cleaned and "fbclid" not in cleaned and "id=7" in cleaned
 
 
+def should_translate(text, detected, target, skip):
+    if not any(ch.isalpha() for ch in text):
+        return False
+    if detected == target or detected in skip:
+        return False
+    return True
+
+
+def cache_key(text, source, target, iraqi):
+    import hashlib
+    raw = f"{source}|{target}|{1 if iraqi else 0}|{text}"
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def test_translation_rules():
+    assert should_translate("Hello there", "en", "ar", {"ar"})
+    assert not should_translate("مرحبا", "ar", "ar", {"ar"})
+    assert not should_translate("123", None, "ar", {"ar"})
+    assert not should_translate("Bonjour", "fr", "ar", {"ar", "fr"})
+    assert cache_key("hi", "en", "ar", False) != cache_key("hi", "en", "ar", True)
+    assert cache_key("hi", "en", "ar", False) == cache_key("hi", "en", "ar", False)
+    # Secret chats never use the cloud engine.
+    def cloud_allowed(is_secret, engine, opted_in, has_key):
+        return (not is_secret) and engine == "cloud" and opted_in and has_key
+    assert not cloud_allowed(True, "cloud", True, True)
+    assert cloud_allowed(False, "cloud", True, True)
+
+
 if __name__ == "__main__":
     test_proxy_parse()
     test_keywords_and_links()
+    test_translation_rules()
     print("LOGIC TESTS PASS")

@@ -14,7 +14,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
     private enum Nav: String {
         case diagnostics, proxies, font, wallpaper, saved, hiddenLocked
         case ghost, vault, appearance, tools, accounts, about
-        case keywords, bookmarks, pins, folders, ghostExceptions, fallbackPIN
+        case keywords, bookmarks, pins, folders, ghostExceptions, fallbackPIN, translate
     }
 
     private enum Row {
@@ -47,7 +47,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
     private static let sections: [Section] = [
         Section(titleAr: "", titleEn: "", rows: [
             .nav(.proxies), .nav(.diagnostics), .nav(.ghost), .nav(.vault),
-            .nav(.appearance), .nav(.tools), .nav(.accounts), .nav(.about),
+            .nav(.appearance), .nav(.tools), .nav(.translate), .nav(.accounts), .nav(.about),
         ]),
         Section(titleAr: "اللغة", titleEn: "Language", rows: [
             .language(.ar), .language(.en),
@@ -265,6 +265,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         case .nav(.tools): return icon("wrench.and.screwdriver.fill", .systemBlue)
         case .nav(.accounts): return icon("person.2.fill", .systemCyan)
         case .nav(.about): return icon("info.circle.fill", .systemGray)
+        case .nav(.translate): return icon("character.bubble.fill", .systemTeal)
         case .nav(.keywords): return icon("text.magnifyingglass", .systemTeal)
         case .nav(.bookmarks): return icon("bookmark.fill", .systemOrange)
         case .nav(.pins): return icon("pin.fill", .systemYellow)
@@ -328,6 +329,8 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             return ("الاستثناءات", "", "Exceptions", "")
         case .fallbackPIN:
             return ("رمز احتياطي", "", "Fallback PIN", "")
+        case .translate:
+            return ("الترجمة", "", "Translation", "")
         }
     }
 
@@ -512,6 +515,8 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
                 vc = RafGramFeatureListViewController(kind: .accounts)
             case .about:
                 vc = RafGramFeatureListViewController(kind: .about)
+            case .translate:
+                vc = RafGramTranslateSettingsController()
             case .keywords:
                 vc = RafGramKeywordFiltersViewController()
             case .bookmarks:

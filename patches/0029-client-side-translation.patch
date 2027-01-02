@@ -1,0 +1,266 @@
+--- a/submodules/ChatListUI/Sources/ChatContextMenus.swift	2027-01-02 09:24:49.872797579 +0000
++++ b/submodules/ChatListUI/Sources/ChatContextMenus.swift	2027-01-02 09:24:06.388872635 +0000
+@@ -370,6 +370,11 @@
+                         
+                         if !isCommunity {
+                             let rafGramAccount = context.account.peerId.toInt64()
++                            let translateOn = RafGramTranslate.chatEnabled(peerId: peerId.toInt64(), accountPeerId: rafGramAccount)
++                            items.append(.action(ContextMenuActionItem(text: translateOn ? "إيقاف الترجمة" : "ترجمة المحادثة", icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.contextMenu.primaryColor) }, action: { _, f in
++                                RafGramTranslate.setChatEnabled(!translateOn, peerId: peerId.toInt64(), accountPeerId: rafGramAccount)
++                                f(.default)
++                            })))
+                             if RafGramStore.shared.isOn(.unlimitedPins, accountPeerId: rafGramAccount) {
+                                 let pinnedLocal = RafGramWave3.isLocallyPinned(peerId: peerId.toInt64(), accountKey: "\(rafGramAccount)")
+                                 items.append(.action(ContextMenuActionItem(text: pinnedLocal ? "إلغاء التثبيت المحلي" : "تثبيت محلي", icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Pin"), color: theme.contextMenu.primaryColor) }, action: { _, f in
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/Translate.swift	2027-01-02 09:24:49.852797611 +0000
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/Translate.swift	2027-01-02 09:24:14.260858491 +0000
+@@ -3,6 +3,7 @@
+ import SwiftSignalKit
+ internal import TelegramApi
+ import MtProtoKit
++import RafGramKit
+ 
+ public enum ComposedRichMessage: Equatable {
+     /// Structured content → a rich message (`RichTextMessageAttribute(instantPage:)`, sent with `text: ""`).
+@@ -389,7 +390,7 @@
+                     |> castError(TranslationError.self)
+                     |> mapToSignal { resultTexts -> Signal<Api.messages.TranslatedText?, TranslationError> in
+                         guard let resultTexts else {
+-                            return serverMsgs
++                            return RafGramTranslate.allowsTelegramServerFallback ? serverMsgs : .fail(.generic)
+                         }
+                         var result: [Api.TextWithEntities] = []
+                         for messageId in plainMessageIds {
+@@ -405,7 +406,7 @@
+                     }
+                 }
+                 |> `catch` { _ -> Signal<Api.messages.TranslatedText?, TranslationError> in
+-                    return serverMsgs
++                    return RafGramTranslate.allowsTelegramServerFallback ? serverMsgs : .fail(.generic)
+                 }
+             } else {
+                 msgs = serverMsgs
+--- a/submodules/TelegramCore/Sources/Utils/RafGramTranslateWiring.swift	1970-01-01 00:00:00.000000000 +0000
++++ b/submodules/TelegramCore/Sources/Utils/RafGramTranslateWiring.swift	2027-01-02 09:24:14.028858905 +0000
+@@ -0,0 +1,53 @@
++import Foundation
++import Postbox
++import SwiftSignalKit
++import RafGramKit
++
++/// RafGram on-device / BYOK translation for visible messages.
++/// Writes the same TranslationMessageAttribute Telegram already renders,
++/// so the bubble looks native. Never calls Telegram's translateText.
++public func rafGramTranslateVisible(account: Account, messageIds: [MessageId], toLang: String) {
++    let accountPeerId = account.peerId.toInt64()
++    let _ = (account.postbox.transaction { transaction -> [(MessageId, String, Bool)] in
++        var items: [(MessageId, String, Bool)] = []
++        for id in messageIds {
++            guard let message = transaction.getMessage(id) else { continue }
++            let peerId = id.peerId.toInt64()
++            guard RafGramTranslate.chatEnabled(peerId: peerId, accountPeerId: accountPeerId) else { continue }
++            let isSecret = id.peerId.namespace == Namespaces.Peer.SecretChat
++            if let existing = message.attributes.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute, existing.toLang == toLang, !existing.text.isEmpty {
++                continue
++            }
++            var text = message.text
++            if text.isEmpty, let transcription = message.attributes.first(where: { $0 is AudioTranscriptionMessageAttribute }) as? AudioTranscriptionMessageAttribute {
++                text = transcription.text
++            }
++            guard RafGramTranslate.shouldTranslate(text) else { continue }
++            items.append((id, text, isSecret))
++        }
++        return items
++    }
++    |> deliverOn(Queue.concurrentDefaultQueue())).start(next: { items in
++        guard !items.isEmpty else { return }
++        let prefs = RafGramTranslate.prefs()
++        let grouped = Dictionary(grouping: items, by: { $0.2 })
++        for (isSecret, group) in grouped {
++            let allowCloud = !isSecret && group.allSatisfy { RafGramTranslate.cloudAllowed(peerId: $0.0.peerId.toInt64(), accountPeerId: accountPeerId, isSecretChat: false) }
++            RafGramTranslate.translate(texts: group.map(\.1), from: nil, to: toLang, iraqi: prefs.iraqiStyle && allowCloud, allowCloud: allowCloud) { translated in
++                guard let translated else { return }
++                let _ = account.postbox.transaction { transaction in
++                    for (index, item) in group.enumerated() where index < translated.count {
++                        let text = translated[index]
++                        guard !text.isEmpty else { continue }
++                        transaction.updateMessage(item.0, update: { current in
++                            var attributes = current.attributes.filter { !($0 is TranslationMessageAttribute) }
++                            attributes.append(TranslationMessageAttribute(text: text, entities: [], toLang: toLang))
++                            let storeForwardInfo = current.forwardInfo.flatMap(StoreMessageForwardInfo.init)
++                            return .update(StoreMessage(id: current.id, customStableId: nil, globallyUniqueId: current.globallyUniqueId, groupingKey: current.groupingKey, threadId: current.threadId, timestamp: current.timestamp, flags: StoreMessageFlags(current.flags), tags: current.tags, globalTags: current.globalTags, localTags: current.localTags, forwardInfo: storeForwardInfo, authorId: current.author?.id, text: current.text, attributes: attributes, media: current.media))
++                        })
++                    }
++                }.start()
++            }
++        }
++    })
++}
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift	2027-01-02 09:02:15.223824203 +0000
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift	2027-01-02 09:24:06.388872635 +0000
+@@ -1,3 +1,4 @@
++import RafGramKit
+ import Foundation
+ import UIKit
+ import SwiftSignalKit
+@@ -700,7 +701,18 @@
+                 let translationService = ExperimentalInternalTranslationServiceImpl(view: hostView.containerView)
+                 engineExperimentalInternalTranslationService = translationService
+             }
++            if let translationService = engineExperimentalInternalTranslationService {
++                RafGramTranslate.localTranslator = { texts, fromLang, toLang, done in
++                    var mapped: [AnyHashable: String] = [:]
++                    for (index, text) in texts.enumerated() { mapped[AnyHashable(index)] = text }
++                    let _ = translationService.translate(texts: mapped, fromLang: fromLang, toLang: toLang).start(next: { result in
++                        guard let result else { done(nil); return }
++                        done(texts.indices.map { result[AnyHashable($0)] ?? "" })
++                    })
++                }
++            }
+         }
++        RafGramTranslate.allowsTelegramServerFallback = canTranslateChats(context: self.context)
+         
+         self.displayNode = ChatControllerNode(context: self.context, chatLocation: self.chatLocation, chatLocationContextHolder: self.chatLocationContextHolder, subject: self.subject, controllerInteraction: self.controllerInteraction!, chatPresentationInterfaceState: self.presentationInterfaceState, automaticMediaDownloadSettings: self.automaticMediaDownloadSettings, navigationBar: self.navigationBar, statusBar: self.statusBar, backgroundNode: self.chatBackgroundNode, ownsBackgroundNode: self.externalWallpaper == nil, controller: self)
+         
+--- a/submodules/TelegramUI/Sources/ChatControllerContentData.swift	2027-01-02 09:24:49.852797611 +0000
++++ b/submodules/TelegramUI/Sources/ChatControllerContentData.swift	2027-01-02 09:24:06.384872642 +0000
+@@ -2238,12 +2238,13 @@
+                         }
+                         // RafGram auto-translate: the in-chat translation bar
+                         // (per-chat on/off) shows without Premium, into Arabic.
+-                        let rafGramAutoTranslate = RafGramWave2.isEnabled(.autoTranslate, accountPeerId: context.account.peerId.toInt64())
++                        let rafGramAutoTranslate = RafGramTranslate.chatEnabled(peerId: peerId.toInt64(), accountPeerId: context.account.peerId.toInt64())
+                         if (isPremium || maybeSuggestPremium || hasAutoTranslate || rafGramAutoTranslate) && !isHidden {
+                             return chatTranslationState(context: context, peerId: peerId, threadId: chatLocation.threadId)
+                             |> map { translationState -> ChatPresentationTranslationState? in
+-                                if let translationState, !translationState.fromLang.isEmpty && (translationState.fromLang != (rafGramAutoTranslate ? "ar" : baseLanguageCode) || translationState.isEnabled) {
+-                                    return ChatPresentationTranslationState(isEnabled: translationState.isEnabled, fromLang: translationState.fromLang, toLang: translationState.toLang ?? (rafGramAutoTranslate ? "ar" : baseLanguageCode))
++                                let target = rafGramAutoTranslate ? RafGramTranslate.prefs().targetLang : baseLanguageCode
++                                if let translationState, !translationState.fromLang.isEmpty && (translationState.fromLang != target || translationState.isEnabled) {
++                                    return ChatPresentationTranslationState(isEnabled: translationState.isEnabled || rafGramAutoTranslate, fromLang: translationState.fromLang, toLang: translationState.toLang ?? target)
+                                 } else {
+                                     return nil
+                                 }
+--- a/submodules/TelegramUI/Sources/ChatControllerNode.swift	2027-01-02 09:02:15.231824233 +0000
++++ b/submodules/TelegramUI/Sources/ChatControllerNode.swift	2027-01-02 09:24:31.872827759 +0000
+@@ -7,6 +7,7 @@
+ import Display
+ import SideColumnLayout
+ import TelegramCore
++import RafGramKit
+ import TelegramPresentationData
+ import TelegramUIPreferences
+ import TextFormat
+@@ -5543,10 +5544,50 @@
+         }
+     }
+ 
++    private var rafGramOutgoingBypass = false
++
+     func sendCurrentMessage(silentPosting: Bool? = nil, scheduleTime: Int32? = nil, repeatPeriod: Int32? = nil, postpone: Bool = false, messageEffect: ChatSendMessageEffect? = nil, sendWithoutFormatting: Bool = false, completion: @escaping () -> Void = {}) {
+         guard let textInputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode else {
+             return
+         }
++        if RafGramTranslate.prefs().outgoingPreview, !self.rafGramOutgoingBypass {
++            let source = self.chatPresentationInterfaceState.interfaceState.effectiveInputState.inputText.string
++            if RafGramTranslate.shouldTranslate(source) {
++                let peerId = self.chatPresentationInterfaceState.chatLocation.peerId
++                let isSecret = peerId?.namespace == Namespaces.Peer.SecretChat
++                let accountPeerId = self.context.account.peerId.toInt64()
++                let allowCloud = peerId.map { RafGramTranslate.cloudAllowed(peerId: $0.toInt64(), accountPeerId: accountPeerId, isSecretChat: isSecret) } ?? false
++                let prefs = RafGramTranslate.prefs()
++                RafGramTranslate.translate(texts: [source], from: nil, to: prefs.targetLang, iraqi: prefs.iraqiStyle && allowCloud, allowCloud: allowCloud) { [weak self] translated in
++                    DispatchQueue.main.async {
++                        guard let self, let translated = translated?.first, !translated.isEmpty else {
++                            self?.rafGramOutgoingBypass = true
++                            self?.sendCurrentMessage(silentPosting: silentPosting, scheduleTime: scheduleTime, repeatPeriod: repeatPeriod, postpone: postpone, messageEffect: messageEffect, sendWithoutFormatting: sendWithoutFormatting, completion: completion)
++                            self?.rafGramOutgoingBypass = false
++                            return
++                        }
++                        let alert = UIAlertController(title: "ترجمة قبل الإرسال", message: translated, preferredStyle: .alert)
++                        alert.addAction(UIAlertAction(title: "إرسال الترجمة", style: .default, handler: { _ in
++                            let content = NSAttributedString(string: translated)
++                            self.controller?.updateChatPresentationInterfaceState(animated: false, interactive: false, { state in
++                                return state.updatedInterfaceState { $0.withUpdatedEffectiveInputState(ChatTextInputState(inputText: content)) }
++                            })
++                            self.rafGramOutgoingBypass = true
++                            self.sendCurrentMessage(silentPosting: silentPosting, scheduleTime: scheduleTime, repeatPeriod: repeatPeriod, postpone: postpone, messageEffect: messageEffect, sendWithoutFormatting: sendWithoutFormatting, completion: completion)
++                            self.rafGramOutgoingBypass = false
++                        }))
++                        alert.addAction(UIAlertAction(title: "إرسال الأصل", style: .default, handler: { _ in
++                            self.rafGramOutgoingBypass = true
++                            self.sendCurrentMessage(silentPosting: silentPosting, scheduleTime: scheduleTime, repeatPeriod: repeatPeriod, postpone: postpone, messageEffect: messageEffect, sendWithoutFormatting: sendWithoutFormatting, completion: completion)
++                            self.rafGramOutgoingBypass = false
++                        }))
++                        alert.addAction(UIAlertAction(title: "إلغاء", style: .cancel))
++                        self.controller?.present(alert, animated: true)
++                    }
++                }
++                return
++            }
++        }
+         self.historyNode.justSentTextMessage = true
+         
+         if let richTextInputNode = textInputPanelNode.richTextInputNode, richTextInputNode.isInputFirstResponder {
+--- a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift	2027-01-02 09:02:15.235824247 +0000
++++ b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift	2027-01-02 09:24:06.384872642 +0000
+@@ -23,6 +23,7 @@
+ import TelegramNotices
+ import ChatControllerInteraction
+ import TranslateUI
++import RafGramKit
+ import ChatHistoryEntry
+ import ChatOverscrollControl
+ import ChatInputPanelNode
+@@ -1291,7 +1292,14 @@
+         }
+         self.translationProcessingManager.process = { [weak self, weak context] messageIds in
+             if let context, let translationLang = self?.translationLang {
+-                let _ = translateMessageIds(context: context, messageIds: Array(messageIds.map(\.messageId)), fromLang: translationLang.fromLang, toLang: translationLang.toLang).startStandalone()
++                let ids = Array(messageIds.map(\.messageId))
++                let peerId = ids.first?.peerId
++                let rafGram = peerId.map { RafGramTranslate.chatEnabled(peerId: $0.toInt64(), accountPeerId: context.account.peerId.toInt64()) } ?? false
++                if rafGram {
++                    rafGramTranslateVisible(account: context.account, messageIds: ids, toLang: translationLang.toLang)
++                } else {
++                    let _ = translateMessageIds(context: context, messageIds: ids, fromLang: translationLang.fromLang, toLang: translationLang.toLang).startStandalone()
++                }
+             }
+         }
+         self.factCheckProcessingManager.process = { [weak context] messageIds in
+--- a/submodules/TranslateUI/Sources/ChatTranslation.swift	2027-01-02 09:24:49.852797611 +0000
++++ b/submodules/TranslateUI/Sources/ChatTranslation.swift	2027-01-02 09:24:06.380872649 +0000
+@@ -347,17 +347,18 @@
+         return .single(nil)
+     }
+     
+-    // RafGram auto-translate (free, Arabic by default): the server
+-    // config / Premium gate does not apply when its switch is on.
+-    let rafGramAutoTranslate = RafGramWave2.isEnabled(.autoTranslate, accountPeerId: context.account.peerId.toInt64())
+-    guard rafGramAutoTranslate || canTranslateChats(context: context) else {
++    // RafGram client translation is per chat and does not unlock Telegram Premium.
++    let rafGramChat = RafGramTranslate.chatEnabled(peerId: peerId.toInt64(), accountPeerId: context.account.peerId.toInt64())
++    let isSecret = peerId.namespace == Namespaces.Peer.SecretChat
++    guard (rafGramChat && (!isSecret || RafGramTranslate.chatEnabled(peerId: peerId.toInt64(), accountPeerId: context.account.peerId.toInt64()))) || canTranslateChats(context: context) else {
+         return .single(nil)
+     }
++    let rafGramAutoTranslate = rafGramChat
+     
+     let loggingEnabled = context.sharedContext.immediateExperimentalUISettings.logLanguageRecognition
+     
+     if #available(iOS 12.0, *) {
+-        var baseLang = rafGramAutoTranslate ? "ar" : context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
++        var baseLang = rafGramAutoTranslate ? RafGramTranslate.prefs().targetLang : context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
+         let rawSuffix = "-raw"
+         if baseLang.hasSuffix(rawSuffix) {
+             baseLang = String(baseLang.dropLast(rawSuffix.count))
+@@ -377,6 +378,9 @@
+             context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AutoTranslateEnabled(id: peerId))
+         )
+         |> mapToSignal { settings, autoTranslateEnabled in
++            if !rafGramAutoTranslate && !canTranslateChats(context: context) {
++                return .single(nil)
++            }
+             if !rafGramAutoTranslate && !settings.translateChats && !autoTranslateEnabled {
+                 return .single(nil)
+             }
