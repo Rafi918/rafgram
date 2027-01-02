@@ -41,12 +41,14 @@ final class RafGramFeatureListViewController: UITableViewController {
                 .feature(.cleanLinks), .feature(.streamerMode),
                 .feature(.exportRedaction), .feature(.unreadReminder),
                 .feature(.voiceToText), .feature(.chatCategories),
+                .feature(.saveToFiles), .feature(.jumpToFirstMessage),
+                .feature(.shareSettingsLink),
                 .feature(.decoyPIN), .navDecoy,
             ]
         case .accounts:
             return [.navAccounts, .addAccount, .feature(.unlimitedAccounts), .feature(.allAccounts)]
         case .about:
-            return [.feature(.proxyWatchdog), .navDiagnostics]
+            return [.feature(.proxyWatchdog), .navDiagnostics, .navShare]
         }
     }
 
@@ -141,6 +143,9 @@ final class RafGramFeatureListViewController: UITableViewController {
         case .navDiagnostics:
             cell.textLabel?.text = t("التشخيص", "Diagnostics")
             cell.accessoryType = .disclosureIndicator
+        case .navShare:
+            cell.textLabel?.text = t("مشاركة الإعدادات", "Share settings")
+            cell.accessoryType = .disclosureIndicator
         case .navDecoy:
             cell.textLabel?.text = t("رمز وهمي", "Decoy PIN")
             cell.accessoryType = .disclosureIndicator
@@ -209,6 +214,19 @@ final class RafGramFeatureListViewController: UITableViewController {
             navigationController?.pushViewController(RafGramLocalFoldersViewController(), animated: true)
         case .navDiagnostics:
             navigationController?.pushViewController(RafGramConnectionDiagnosticsViewController(), animated: true)
+        case .navShare:
+            guard RafGramStore.shared.isOn(.shareSettingsLink) else {
+                let alert = UIAlertController(title: t("المشاركة مطفأة", "Sharing is off"), message: t("شغّل «رابط مشاركة الإعدادات» أولاً.", "Turn on Share settings link first."), preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: t("حسناً", "OK"), style: .default))
+                present(alert, animated: true)
+                return
+            }
+            let enabled = RafGramFeature.allCases.filter { RafGramStore.shared.isOn($0) && $0.isWiredInSettings && !$0.isRisky }
+            let link = RafGramWave3.settingsShareLink(enabled: enabled)
+            UIPasteboard.general.string = link
+            let alert = UIAlertController(title: t("نُسخ الرابط", "Link copied"), message: t("الرابط يحمل المفاتيح فقط، بلا أسرار.", "The link carries switches only, with no secrets."), preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: t("حسناً", "OK"), style: .default))
+            present(alert, animated: true)
         case .navDecoy:
             navigationController?.pushViewController(RafGramDecoyPINViewController(), animated: true)
         case .navAccounts:
@@ -224,7 +242,7 @@ extension RafGramSettingsViewController {
         case feature(RafGramFeature)
         case navGhostExceptions, navHidden, navPIN, navSaved, navFont, navWallpaper
         case navKeywords, navBookmarks, navPins, navFolders, navDiagnostics, navDecoy
-        case navAccounts, addAccount, wipe
+        case navAccounts, navShare, addAccount, wipe
     }
 }
 

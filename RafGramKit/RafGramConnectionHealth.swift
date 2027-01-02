@@ -1,5 +1,11 @@
 import Foundation
 
+/// Mutable flag for the connection-status callback.
+public final class RafGramNetworkWaitFlag {
+    public var sawWaiting = false
+    public init() {}
+}
+
 /// Handshake score. Lower is better. A failed path ranks behind every
 /// successful one, and three failures open the circuit.
 public enum RafGramConnectionHealth {

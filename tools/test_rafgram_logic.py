@@ -125,6 +125,16 @@ def race_skips(force, circuit_open, last_ok_age):
     return (not circuit_open) and last_ok_age is not None and last_ok_age < 600
 
 
+def apply_settings_link(features, wired, risky):
+    return [f for f in features if f in wired and f not in risky]
+
+
+def test_settings_share_link_rules():
+    wired = {"cleanLinks", "ghostRead"}
+    risky = {"ghostRead"}
+    assert apply_settings_link(["cleanLinks", "ghostRead", "unknown"], wired, risky) == ["cleanLinks"]
+
+
 def test_connection_health_and_race():
     assert health_score(80, 0) < health_score(200, 0)
     assert health_score(80, 1) > health_score(80, 0)
@@ -187,4 +197,5 @@ if __name__ == "__main__":
     test_chat_open_and_deleted_and_translate_gates()
     test_account_and_proxy_rules()
     test_connection_health_and_race()
+    test_settings_share_link_rules()
     print("LOGIC TESTS PASS")

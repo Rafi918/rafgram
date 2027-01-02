@@ -281,7 +281,8 @@ public enum RafGramFeature: String, CaseIterable {
          .ghostSendRead, .stripExif, .cleanLinks, .biometricVault,
          .keywordFilters, .bookmarks, .unlimitedPins, .unlimitedFolders,
          .streamerMode, .decoyPIN, .exportRedaction, .unreadReminder,
-         .voiceToText, .chatCategories].contains(self)
+         .voiceToText, .chatCategories, .allAccounts, .shareSettingsLink,
+         .saveToFiles, .jumpToFirstMessage].contains(self)
     }
 
     /// Watchdog, deleted/edited retention, and vault lock default on.

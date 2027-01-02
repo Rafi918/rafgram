@@ -372,10 +372,10 @@ public extension RafGramWave3 {
         now.timeIntervalSince(unreadSince) >= Double(max(1, prefs.minutes)) * 60
     }
     // Share-settings link: feature raw values only, never secrets/tokens
-    static func settingsShareLink(enabled: [RafGramFeature]) -> String {
+    public static func settingsShareLink(enabled: [RafGramFeature]) -> String {
         "rafgram://settings?f=" + enabled.map(\.rawValue).joined(separator: ",")
     }
-    static func parseSettingsShareLink(_ link: String) -> [RafGramFeature] {
+    public static func parseSettingsShareLink(_ link: String) -> [RafGramFeature] {
         // Bulk form rafgram://settings?f=a,b and the single-row form
         // copied on long press in Settings, rafgram://settings/<feature>.
         if link.hasPrefix("rafgram://settings?f=") {
@@ -387,6 +387,18 @@ public extension RafGramWave3 {
             return RafGramFeature(rawValue: name).map { [$0] } ?? []
         }
         return []
+    }
+
+    /// Applies a shared settings link. Only wired, non-risky switches turn on.
+    /// Secrets, proxy passwords, and risky switches are never applied.
+    @discardableResult
+    public static func applySettingsShareLink(_ link: String) -> Int {
+        var applied = 0
+        for feature in parseSettingsShareLink(link) where feature.isWiredInSettings && !feature.isRisky {
+            RafGramStore.shared.set(feature, on: true)
+            applied += 1
+        }
+        return applied
     }
     // Foreign numbers: allow own country codes, mute/block the rest
     enum ForeignDecision: Equatable { case allow, mute, block }
