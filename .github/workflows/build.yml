@@ -230,12 +230,23 @@ jobs:
         if: env.RAFGRAM_CANDIDATE != 'true' && (startsWith(github.ref, 'refs/tags/') || inputs.publish_release)
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          # Checkout uses path: overlay, so the workspace root is not a git
+          # repository. gh must be told the repo and the built commit.
+          test -s artifacts/RafGram.ipa
+          test -s artifacts/RafGram.ipa.sha256
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             TAG="$GITHUB_REF_NAME"
+            PRERELEASE=()
           else
             TAG="v0.1-build${{ github.run_number }}"
+            # Manual branch builds are test releases, not the repo latest.
+            PRERELEASE=(--prerelease)
           fi
           gh release create "$TAG" artifacts/RafGram.ipa artifacts/RafGram.ipa.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            "${PRERELEASE[@]}" \
             --title "RafGram $TAG" \
             --notes "Unsigned RafGram IPA built from Telegram-iOS $UPSTREAM_TAG ($UPSTREAM_COMMIT) plus the RafGram overlay. Re-sign with your own certificate before installing. Verify RafGram.ipa.sha256. Unofficial client using the Telegram API."
