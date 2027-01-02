@@ -175,7 +175,7 @@ final class RafGramFeatureListViewController: UITableViewController {
             cell.textLabel?.text = t("إضافة حساب", "Add account")
             cell.accessoryType = .disclosureIndicator
         case .wipe:
-            cell.textLabel?.text = t("مسح الحفظ", "Clear vault")
+            cell.textLabel?.text = t("مسح الحفظ", "Clear saved")
             cell.textLabel?.textColor = .systemRed
         }
         return cell
@@ -276,7 +276,7 @@ final class RafGramFeatureListViewController: UITableViewController {
         case .navAccounts:
             navigationController?.pushViewController(RafGramAccountsViewController(), animated: true)
         case .addAccount:
-            break
+            RafGramAccountsBridge.beginQRLogin?()
         }
     }
 }

@@ -2,6 +2,7 @@ import UIKit
 
 final class RafGramAccountsViewController: UITableViewController {
     private var rows: [RafGramAccountRow] = []
+    private var avatarCache: [Int64: UIImage] = [:]
 
     init() {
         super.init(style: .insetGrouped)
@@ -49,6 +50,8 @@ final class RafGramAccountsViewController: UITableViewController {
             cell.textLabel?.text = "لا حسابات بعد"
             cell.detailTextLabel?.text = nil
             cell.selectionStyle = .none
+            cell.imageView?.image = nil
+            cell.accessoryType = .none
             return cell
         }
         let row = rows[indexPath.row]
@@ -69,14 +72,23 @@ final class RafGramAccountsViewController: UITableViewController {
         cell.detailTextLabel?.font = .preferredFont(forTextStyle: .subheadline)
         cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
         let fallback = RafGramAccountAvatar.image(initials: row.initials.isEmpty ? String(row.title.prefix(1)) : row.initials)
-        cell.imageView?.image = fallback
+        cell.imageView?.image = avatarCache[row.recordId] ?? fallback
         cell.imageView?.isAccessibilityElement = false
         let peerId = row.recordId
-        RafGramAccountsBridge.loadAvatar?(peerId) { [weak cell] data in
-            guard let data, let image = UIImage(data: data) else { return }
-            DispatchQueue.main.async {
-                cell?.imageView?.image = image
-                cell?.setNeedsLayout()
+        if avatarCache[peerId] == nil {
+            RafGramAccountsBridge.loadAvatar?(peerId) { [weak self, weak cell] data in
+                guard let data, let image = UIImage(data: data) else { return }
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.avatarCache[peerId] = image
+                    // A reused cell may now show another account: only
+                    // paint when it still represents this peer.
+                    guard let cell, let path = self.tableView.indexPath(for: cell),
+                          self.rows.indices.contains(path.row),
+                          self.rows[path.row].recordId == peerId else { return }
+                    cell.imageView?.image = image
+                    cell.setNeedsLayout()
+                }
             }
         }
         cell.accessibilityLabel = [row.title, detail].filter { !$0.isEmpty }.joined(separator: "، ")

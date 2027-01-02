@@ -14,9 +14,9 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Pe
 +                }
 +                let initials = peer.displayLetters.prefix(2).joined()
 +                rows.append(RafGramAccountRow(recordId: id, title: title, username: username, phone: phone, initials: initials, unread: unread, isPrimary: primary, sleeping: !primary && sleeping.contains(id)))
-                 if !primary {
-                     account.account.network.shouldKeepConnection.set(.single(!(sleeping.contains(id))))
-                 }
+                 let keep = primary || !(sleeping.contains(id))
+                 account.account.network.shouldKeepConnection.set(.single(keep))
+                 if primary && sleeping.contains(id) { RafGramAccountsBridge.setSleepingLocal(id, false) }
 @@ -467,4 +472,22 @@
          RafGramAccountsBridge.setSleepingLocal(peerId, sleeping)
          RafGramAccountsBridge.refresh?({})
@@ -56,9 +56,9 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Set
 +                }
 +                let initials = peer.displayLetters.prefix(2).joined()
 +                rows.append(RafGramAccountRow(recordId: id, title: title, username: username, phone: phone, initials: initials, unread: unread, isPrimary: primary, sleeping: !primary && sleeping.contains(id)))
-                 if !primary {
-                     account.account.network.shouldKeepConnection.set(.single(!(sleeping.contains(id))))
-                 }
+                 let keep = primary || !(sleeping.contains(id))
+                 account.account.network.shouldKeepConnection.set(.single(keep))
+                 if primary && sleeping.contains(id) { RafGramAccountsBridge.setSleepingLocal(id, false) }
 @@ -488,4 +493,22 @@
          RafGramAccountsBridge.setSleepingLocal(peerId, sleeping)
          RafGramAccountsBridge.refresh?({})
@@ -111,27 +111,44 @@ diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/Telegr
  import ManagedFile
  import DeviceProximity
  import MediaEditor
-@@ -1325,6 +1326,19 @@
+@@ -1325,6 +1326,36 @@
                  return (sharedApplicationContext, transaction.getSharedData(SharedDataKeys.loggingSettings)?.get(LoggingSettings.self) ?? LoggingSettings.defaultSettings)
              }
          }
 +        let _ = (sharedContextSignal
 +        |> take(1)
 +        |> deliverOnMainQueue).start(next: { sharedApplicationContext, _ in
-+            RafGramAccountsBridge.wakeSleepingForCall = {
++            // Sleeping accounts are enforced from startup and on every
++            // account-set change; the primary account never sleeps, and
++            // a call wake window re-sleeps when it ends.
++            let enforce: () -> Void = {
 +                let sleeping = RafGramAccountsBridge.sleepingIds()
-+                guard !sleeping.isEmpty else { return }
-+                let _ = (sharedApplicationContext.sharedContext.activeAccountsWithInfo |> take(1)).start(next: { _, accounts in
-+                    for item in accounts where sleeping.contains(item.peer.id.toInt64()) {
-+                        item.account.network.shouldKeepConnection.set(.single(true))
++                let callAwake = (RafGramAccountsBridge.callWakeUntil ?? .distantPast) > Date()
++                let _ = (sharedApplicationContext.sharedContext.activeAccountsWithInfo |> take(1)).start(next: { primary, accounts in
++                    for item in accounts {
++                        let isPrimary = item.account.id == primary
++                        if isPrimary && sleeping.contains(item.peer.id.toInt64()) {
++                            RafGramAccountsBridge.setSleepingLocal(item.peer.id.toInt64(), false)
++                        }
++                        let keep = isPrimary || callAwake || !sleeping.contains(item.peer.id.toInt64())
++                        item.account.network.shouldKeepConnection.set(.single(keep))
 +                    }
 +                })
 +            }
++            RafGramAccountsBridge.enforceSleeping = enforce
++            RafGramAccountsBridge.wakeSleepingForCall = {
++                guard !RafGramAccountsBridge.sleepingIds().isEmpty else { return }
++                RafGramAccountsBridge.callWakeUntil = Date().addingTimeInterval(180)
++                enforce()
++                DispatchQueue.main.asyncAfter(deadline: .now() + 181) { enforce() }
++            }
++            let _ = sharedApplicationContext.sharedContext.activeAccountsWithInfo.startStandalone(next: { _, _ in enforce() })
++            enforce()
 +        })
          self.sharedContextPromise.set(sharedContextSignal
          |> mapToSignal { sharedApplicationContext, loggingSettings -> Signal<SharedApplicationContext, NoError> in
              Logger.shared.logToFile = loggingSettings.logToFile
-@@ -2442,6 +2456,9 @@
+@@ -2442,6 +2473,9 @@
              completion()
              return
          }

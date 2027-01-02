@@ -51,9 +51,15 @@ Status and honest limits: docs/WAVE2_AR.md.
   copy, EXIF strip, fallback-PIN chat menu
 - 0027 Direct-first failback probe + AccountUtils defaults fallback
 - 0028 streamer mode masks phone and username on the Settings header
+- 0029 client-side translation without Premium unlock
 - 0030 P0 hotfix: chat-open gate stays off when lock/hidden are off;
   «محذوفة» only for a real server delete of a cloud message, and a
   server re-fetch clears a stale badge; translation bar, header menu,
   and per-message Translate for foreign-language chats without Premium
 - 0031 native proxy list as the store, all-accounts switcher, account
   cap 999, and cheaper account-limit reads
+- 0032 account photos, QR login, connection diagnostics, sleeping
+  accounts enforced at startup, call wake window
+- 0033 all-accounts badge, settings share link, save to Files, jump
+  to first message, race after waiting-for-network
+- 0034 outgoing text options, voice translation, second timestamps

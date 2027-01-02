@@ -21,33 +21,3 @@ public enum RafGramConnectionHealth {
         return String(format: "%.0f", score)
     }
 }
-
-/// DNS-over-HTTPS lookup used only by the diagnostics screen.
-/// It does not replace Telegram's own resolver.
-public enum RafGramDoH {
-    public static let endpoint = "https://cloudflare-dns.com/dns-query"
-
-    public static func resolveA(_ host: String, completion: @escaping (String?) -> Void) {
-        var components = URLComponents(string: endpoint)
-        components?.queryItems = [
-            URLQueryItem(name: "name", value: host),
-            URLQueryItem(name: "type", value: "A"),
-        ]
-        guard let url = components?.url else {
-            completion(nil)
-            return
-        }
-        var request = URLRequest(url: url, timeoutInterval: 6)
-        request.setValue("application/dns-json", forHTTPHeaderField: "Accept")
-        URLSession.shared.dataTask(with: request) { data, _, _ in
-            guard let data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let answers = json["Answer"] as? [[String: Any]] else {
-                completion(nil)
-                return
-            }
-            let address = answers.compactMap { $0["data"] as? String }.first { $0.contains(".") }
-            completion(address)
-        }.resume()
-    }
-}

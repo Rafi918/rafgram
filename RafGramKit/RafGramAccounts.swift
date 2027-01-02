@@ -34,6 +34,11 @@ public enum RafGramAccountsBridge {
     public static var beginQRLogin: (() -> Void)?
     /// Wakes every sleeping account so an incoming call can ring.
     public static var wakeSleepingForCall: (() -> Void)?
+    /// Re-applies the sleeping set (startup, account changes, and after
+    /// a call wake window ends). The primary account is never slept.
+    public static var enforceSleeping: (() -> Void)?
+    /// While in the future, sleeping accounts stay connected for a call.
+    public static var callWakeUntil: Date?
     /// Loads a cached profile photo. The host fills this from Telegram media.
     public static var loadAvatar: ((Int64, @escaping (Data?) -> Void) -> Void)?
     public static var snapshot: [RafGramAccountRow] = []

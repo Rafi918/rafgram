@@ -101,7 +101,7 @@ public enum RafGramProxyImport {
 public final class RafGramProxyPool {
     public static let shared = RafGramProxyPool()
     private let key = "rafgram.proxyPool.v1"
-    private let lock = NSLock()
+    private let lock = NSRecursiveLock()
 
     /// Injected by upstream adapter: real MTProto handshake check.
     /// Completion receives latency ms, or nil when unreachable.
@@ -113,12 +113,34 @@ public final class RafGramProxyPool {
     /// Injected by upstream adapter: write the current entries into
     /// Telegram's native ProxySettings list.
     public var publishNative: (() -> Void)?
+    /// Injected by upstream adapter: delete one entry from Telegram's
+    /// native ProxySettings list, so a deletion here cannot resurrect
+    /// from the native list on the next adopt.
+    public var removeNative: ((RafGramProxyEntry) -> Void)?
     private var failbackWins = 0
     private var lastDirectProbe = Date.distantPast
+    private var raceInProgress = false
+    private var lastRaceAt = Date.distantPast
+    private var lastDirectOkAt: Date?
 
-    public private(set) var entries: [RafGramProxyEntry] = []
-    public private(set) var activeId: String?
-    public private(set) var statusAr: String = "مباشر بدون بروكسي"
+    // Locked storage: health checks complete on background queues while
+    // Settings reads on the main thread. Recursive lock because save()
+    // is called with the lock already held.
+    private var _entries: [RafGramProxyEntry] = []
+    private var _activeId: String?
+    private var _statusAr: String = "مباشر بدون بروكسي"
+    public var entries: [RafGramProxyEntry] {
+        get { lock.lock(); defer { lock.unlock() }; return _entries }
+        set { lock.lock(); _entries = newValue; lock.unlock() }
+    }
+    public var activeId: String? {
+        get { lock.lock(); defer { lock.unlock() }; return _activeId }
+        set { lock.lock(); _activeId = newValue; lock.unlock() }
+    }
+    public var statusAr: String {
+        get { lock.lock(); defer { lock.unlock() }; return _statusAr }
+        set { lock.lock(); _statusAr = newValue; lock.unlock() }
+    }
 
     private init() { load() }
 
@@ -201,8 +223,20 @@ public final class RafGramProxyPool {
         }
         entries = merged
         self.activeId = activeId
+        // The native list is authoritative from now on: the legacy pool
+        // cache must never be copied back in (that resurrected proxies
+        // the user deleted from Telegram's own list).
+        RafGramDefaults.shared.set(true, forKey: Self.nativeMigratedKey)
         save()
         lock.unlock()
+    }
+
+    private static let nativeMigratedKey = "rafgram.proxyNativeMigrated.v1"
+
+    /// Entries to copy into the native list on first run only. After
+    /// the first adopt this is empty forever.
+    public var legacyEntriesForNativeMigration: [RafGramProxyEntry] {
+        RafGramDefaults.shared.bool(forKey: Self.nativeMigratedKey) ? [] : entries
     }
 
     @discardableResult
@@ -218,7 +252,12 @@ public final class RafGramProxyPool {
     }
 
     public func remove(id: String) {
-        lock.lock(); entries.removeAll { $0.id == id }; save(); lock.unlock()
+        lock.lock()
+        let removed = entries.first { $0.id == id }
+        entries.removeAll { $0.id == id }
+        if activeId == id { activeId = nil }
+        save(); lock.unlock()
+        if let removed { removeNative?(removed) }
     }
 
     public var ranked: [RafGramProxyEntry] {
@@ -227,9 +266,10 @@ public final class RafGramProxyPool {
 
     /// Check every entry with the injected MTProto handshake, then rank.
     public func checkAll(completion: @escaping () -> Void) {
-        guard let healthCheck = healthCheck, !entries.isEmpty else { completion(); return }
+        let snapshot = entries
+        guard let healthCheck = healthCheck, !snapshot.isEmpty else { completion(); return }
         let group = DispatchGroup()
-        for entry in entries {
+        for entry in snapshot {
             group.enter()
             healthCheck(entry) { [weak self] ms in
                 self?.record(id: entry.id, latencyMs: ms)
@@ -249,6 +289,9 @@ public final class RafGramProxyPool {
                 entries[i].lastOkAt = Date()
             } else {
                 entries[i].consecutiveFailures += 1
+                // A just-failed path must not win a race on its old
+                // latency; score() ranks it behind every success.
+                entries[i].ewmaMs = nil
             }
             // Stats only: never rewrite Keychain secrets per check
             // result, and coalesce metadata writes off the main thread.
@@ -270,18 +313,20 @@ public final class RafGramProxyPool {
 
     /// Pick the best healthy entry; fall back to direct when none works.
     public func failover(reasonAr: String) {
+        lock.lock()
         let candidates = ranked.filter { !$0.isCircuitOpen && $0.id != activeId }
-        if let best = candidates.first {
+        let best = candidates.first
+        if let best {
             activeId = best.id
             statusAr = "بدّلنا إلى \(best.maskedLabel) — \(reasonAr)"
-            activate?(best)
         } else {
             activeId = nil
             statusAr = "رجعنا للمباشر — \(reasonAr)"
-            activate?(nil)
         }
-        RafGramNotify.post(.rafGramFlagsChanged)
         failbackWins = 0
+        lock.unlock()
+        activate?(best)
+        RafGramNotify.post(.rafGramFlagsChanged)
     }
 
     /// Direct-first failback: while a proxy is active, probe Direct at
@@ -321,38 +366,56 @@ public final class RafGramProxyPool {
         }
     }
 
-    /// Race Direct against every saved proxy. Keeps the current path when
-    /// it already succeeded recently and is not behind the winner.
+    /// Race Direct against every saved proxy, only when the current
+    /// path is actually unstable: a healthy direct path or a recently
+    /// successful proxy is left alone, one race runs at a time, and
+    /// unforced races are at most one per five minutes.
     public func raceIfNeeded(force: Bool = false, completion: (() -> Void)? = nil) {
-        guard RafGramStore.shared.isOn(.proxyWatchdog) else {
-            completion?()
-            return
+        let finish: () -> Void = {
+            if let completion { DispatchQueue.main.async(execute: completion) }
         }
-        let current = entries.first { $0.id == activeId }
-        if !force, let current, !current.isCircuitOpen, let ok = current.lastOkAt, Date().timeIntervalSince(ok) < 600 {
-            completion?()
-            return
+        guard RafGramStore.shared.isOn(.proxyWatchdog) else { finish(); return }
+        lock.lock()
+        let snapshot = entries
+        let current = snapshot.first { $0.id == activeId }
+        let directHealthy = activeId == nil && lastDirectOkAt.map { Date().timeIntervalSince($0) < 600 } == true
+        let proxyHealthy = current.map { !$0.isCircuitOpen && $0.lastOkAt.map { Date().timeIntervalSince($0) < 600 } == true } ?? false
+        let coolingDown = Date().timeIntervalSince(lastRaceAt) < 300
+        guard !snapshot.isEmpty, !raceInProgress,
+              force || (!directHealthy && !proxyHealthy && !coolingDown) else {
+            lock.unlock(); finish(); return
         }
+        raceInProgress = true
+        lastRaceAt = Date()
+        lock.unlock()
         checkAll { [weak self] in
-            guard let self else { completion?(); return }
+            guard let self else { finish(); return }
             let best = self.ranked.first { !$0.isCircuitOpen && $0.ewmaMs != nil }
             guard let probeDirect = self.probeDirect else {
-                if let best { self.activate?(best); self.activeId = best.id }
-                completion?()
-                return
+                self.lock.lock(); self.raceInProgress = false; self.lock.unlock()
+                if let best { self.activeId = best.id; self.activate?(best) }
+                finish(); return
             }
             probeDirect { directMs in
+                self.lock.lock()
+                self.raceInProgress = false
+                if directMs != nil { self.lastDirectOkAt = Date() }
                 let bestMs = best?.ewmaMs
+                var winner: RafGramProxyEntry?
+                var switchPath = false
                 if let directMs, bestMs == nil || directMs <= (bestMs ?? directMs) {
+                    switchPath = self.activeId != nil
                     self.activeId = nil
                     self.statusAr = "مباشر بعد سباق الاتصال"
-                    self.activate?(nil)
                 } else if let best {
+                    switchPath = self.activeId != best.id
                     self.activeId = best.id
                     self.statusAr = "متصل عبر \(best.maskedLabel) بعد سباق الاتصال"
-                    self.activate?(best)
+                    winner = best
                 }
-                completion?()
+                self.lock.unlock()
+                if switchPath { self.activate?(winner) }
+                finish()
             }
         }
     }
@@ -360,7 +423,7 @@ public final class RafGramProxyPool {
     public func activateBest() {
         checkAll { [weak self] in
             guard let self = self else { return }
-            if let best = self.ranked.first(where: { !$0.isCircuitOpen }) {
+            if let best = self.ranked.first(where: { !$0.isCircuitOpen && $0.ewmaMs != nil }) {
                 self.activeId = best.id
                 self.statusAr = "متصل عبر \(best.maskedLabel)"
                 self.activate?(best)

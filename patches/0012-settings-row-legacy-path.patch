@@ -214,6 +214,6 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Pe
 +                // RafGram unlimitedAccounts (this account's switch)
 +                // raises the legacy local cap like the profile path.
 +                if RafGramWave2.isEnabled(.unlimitedAccounts, accountPeerId: strongSelf.context.account.peerId.toInt64()) {
-+                    maximumAvailableAccounts = 100
++                    maximumAvailableAccounts = 999
 +                }
                  

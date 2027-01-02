@@ -1,6 +1,6 @@
 --- a/submodules/TelegramCore/Sources/Network/Network.swift
 +++ b/submodules/TelegramCore/Sources/Network/Network.swift
-@@ -1137,6 +1137,78 @@
+@@ -1137,6 +1137,99 @@
                  finish(nil)
              })
          }
@@ -9,7 +9,7 @@
 +        let _ = (accountManager.sharedData(keys: [SharedDataKeys.proxySettings]) |> take(1)).startStandalone(next: { sharedData in
 +            var settings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? ProxySettings.defaultSettings
 +            var changed = false
-+            for entry in RafGramProxyPool.shared.entries {
++            for entry in RafGramProxyPool.shared.legacyEntriesForNativeMigration {
 +                let connection: ProxyServerConnection?
 +                if entry.kind == .socks5 {
 +                    connection = .socks5(username: entry.username, password: entry.password)
@@ -76,18 +76,39 @@
 +                return updated
 +            }.startStandalone()
 +        }
++        RafGramProxyPool.shared.removeNative = { entry in
++            let _ = updateProxySettingsInteractively(accountManager: accountManager) { current in
++                var updated = current
++                updated.servers.removeAll { server in
++                    guard server.host == entry.server, Int(server.port) == entry.port else { return false }
++                    switch server.connection {
++                    case let .socks5(username, password):
++                        return entry.kind == .socks5 && username == entry.username && password == entry.password
++                    case let .mtp(secret):
++                        return entry.kind == .mtproto && secret.map { String(format: "%02x", $0) }.joined() == entry.secretHex.lowercased()
++                    case .web:
++                        return false
++                    }
++                }
++                if let active = updated.activeServer, !updated.servers.contains(active) {
++                    updated.activeServer = nil
++                    updated.enabled = false
++                }
++                return updated
++            }.startStandalone()
++        }
          RafGramProxyWatchdog.shared.start()
      }
      
 --- a/submodules/AccountUtils/Sources/AccountUtils.swift
 +++ b/submodules/AccountUtils/Sources/AccountUtils.swift
-@@ -10,21 +10,33 @@
+@@ -10,21 +10,34 @@
  // is raised only while some account has the switch on. The real Add
  // Account gate is settingsAddAccountLimit / the legacy .addAccount,
  // both bound to the current account's switch in patch 0008/0012.
 +private let rafGramAccountLimitLock = NSLock()
 +private var rafGramAccountLimitCache: (stamp: TimeInterval, on: Bool)?
-+private let rafGramAccountDefaults: UserDefaults = UserDefaults(suiteName: "group.me.devrafi.rafgram") ?? .standard
++private let rafGramAccountDefaults: [UserDefaults] = [UserDefaults(suiteName: "group.me.devrafi.rafgram"), UserDefaults.standard].compactMap { $0 }
 +
  private var rafGramUnlimitedAccountsOn: Bool {
 -    let suite = UserDefaults(suiteName: "group.me.devrafi.rafgram")
@@ -104,13 +125,14 @@
 +    }
 +    rafGramAccountLimitLock.unlock()
 +    var on = false
-+    for (key, value) in rafGramAccountDefaults.dictionaryRepresentation() {
++    for defaults in rafGramAccountDefaults { for (key, value) in defaults.dictionaryRepresentation() {
 +        if key.hasPrefix("rafgram.") && key.hasSuffix(".unlimitedAccounts"),
 +           (value as? NSNumber)?.boolValue == true {
 +            on = true
 +            break
          }
      }
++    }
 -    return false
 +    rafGramAccountLimitLock.lock()
 +    rafGramAccountLimitCache = (Date().timeIntervalSince1970, on)
@@ -187,14 +209,14 @@
 +                let username = peer.addressName ?? ""
 +                let title = username.isEmpty ? "حساب" : username
 +                rows.append(RafGramAccountRow(recordId: id, title: title, username: username, unread: unread, isPrimary: primary, sleeping: !primary && sleeping.contains(id)))
-+                if !primary {
-+                    account.account.network.shouldKeepConnection.set(.single(!(sleeping.contains(id))))
-+                }
++                let keep = primary || !(sleeping.contains(id))
++                account.account.network.shouldKeepConnection.set(.single(keep))
++                if primary && sleeping.contains(id) { RafGramAccountsBridge.setSleepingLocal(id, false) }
 +            }
 +            if let primary {
-+                append(primary.0, primary.1, 0, primary: true)
++                append(primary.0, primary.1, others.first(where: { $0.1.id == primary.1.id })?.2 ?? 0, primary: true)
 +            }
-+            for item in others {
++            for item in others where item.1.id != primary?.1.id {
 +                append(item.0, item.1, item.2, primary: false)
 +            }
 +            RafGramAccountsBridge.snapshot = rows
@@ -242,14 +264,14 @@
 +                let username = peer.addressName ?? ""
 +                let title = username.isEmpty ? "حساب" : username
 +                rows.append(RafGramAccountRow(recordId: id, title: title, username: username, unread: unread, isPrimary: primary, sleeping: !primary && sleeping.contains(id)))
-+                if !primary {
-+                    account.account.network.shouldKeepConnection.set(.single(!(sleeping.contains(id))))
-+                }
++                let keep = primary || !(sleeping.contains(id))
++                account.account.network.shouldKeepConnection.set(.single(keep))
++                if primary && sleeping.contains(id) { RafGramAccountsBridge.setSleepingLocal(id, false) }
 +            }
 +            if let primary {
-+                append(primary.0, primary.1, 0, primary: true)
++                append(primary.0, primary.1, others.first(where: { $0.1.id == primary.1.id })?.2 ?? 0, primary: true)
 +            }
-+            for item in others {
++            for item in others where item.1.id != primary?.1.id {
 +                append(item.0, item.1, item.2, primary: false)
 +            }
 +            RafGramAccountsBridge.snapshot = rows

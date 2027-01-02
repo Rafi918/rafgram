@@ -309,7 +309,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             return ("وضع الشبح", on ? "مفعّل" : "مطفأ", "Ghost mode", on ? "On" : "Off")
         case .vault:
             return ("الحفظ", RafGramArabicPlurals.items(RafGramStore.shared.entryCount()),
-                    "Vault", "Saved items")
+                    "Saved", "Saved items")
         case .appearance:
             return ("المظهر", "الخط والخلفية", "Appearance", "Font and wallpaper")
         case .tools:
@@ -448,7 +448,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             content.secondaryText = nil
             cell.accessoryType = .disclosureIndicator
         case .wipeVault:
-            content.text = t("مسح الحفظ", "Clear vault")
+            content.text = t("مسح الحفظ", "Clear saved")
             content.textProperties.color = .systemRed
             content.secondaryText = nil
         }
@@ -520,7 +520,7 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             case .tools:
                 vc = RafGramFeatureListViewController(kind: .tools)
             case .accounts:
-                vc = RafGramAccountsViewController()
+                vc = RafGramFeatureListViewController(kind: .accounts)
             case .about:
                 vc = RafGramFeatureListViewController(kind: .about)
             case .translate:
@@ -615,22 +615,6 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
         tableView.reloadData()
     }
 
-    private var dohResult: String = "لم يُفحص بعد"
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if let host = activeEntry?.server {
-            RafGramDoH.resolveA(host) { [weak self] address in
-                DispatchQueue.main.async {
-                    self?.dohResult = address ?? "تعذر الحل"
-                    self?.tableView.reloadData()
-                }
-            }
-        } else {
-            dohResult = "المسار مباشر، لا اسم بروكسي"
-        }
-    }
-
     override func numberOfSections(in tableView: UITableView) -> Int { 3 }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         ["الحالة الآن", "آخر إجراء", "تفاصيل تقنية"].indices.contains(section) ? ["الحالة الآن", "آخر إجراء", "تفاصيل تقنية"][section] : nil
@@ -706,8 +690,8 @@ final class RafGramConnectionDiagnosticsViewController: UITableViewController {
                 cell.detailTextLabel?.text = "يفحص المباشر والبروكسيات ويختار الأسرع إذا المسار الحالي غير مستقر"
                 cell.selectionStyle = .default
             case 4:
-                cell.textLabel?.text = "DNS عبر HTTPS"
-                cell.detailTextLabel?.text = dohResult
+                cell.textLabel?.text = "حل أسماء الخوادم"
+                cell.detailTextLabel?.text = "داخل تيليغرام فقط، بلا إرسال اسم البروكسي لطرف ثالث"
             case 5:
                 cell.textLabel?.text = "البروكسيات المحفوظة"
                 cell.detailTextLabel?.text = "\(RafGramProxyPool.shared.entries.count) — الأسرار محفوظة على الجهاز فقط"
@@ -939,10 +923,10 @@ final class RafGramProxyPoolViewController: UITableViewController {
     override func viewDidLoad() { super.viewDidLoad(); RafGramAccessibility.prepare(self) }
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section == 0 ? "الحالة" : "بروكسياتي المستوردة"
+        section == 0 ? "الحالة" : "قائمة تيليغرام الأصلية"
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        section == 1 ? "استورد فقط بروكسيات تثق بها؛ صاحب البروكسي يرى عناوين اتصالك. لا بروكسيات عامة مجهولة افتراضياً، والسر يبقى على جهازك فقط." : nil
+        section == 1 ? "هذه نفس قائمة بروكسيات تيليغرام، مو قائمة منفصلة؛ الحذف هنا يحذف منها أيضاً. استورد فقط بروكسيات تثق بها؛ صاحب البروكسي يرى عناوين اتصالك." : nil
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         section == 0 ? 2 : max(RafGramProxyPool.shared.entries.count, 1)
