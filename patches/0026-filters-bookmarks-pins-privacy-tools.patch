@@ -1,8 +1,7 @@
 diff --git a/submodules/ChatListUI/Sources/ChatContextMenus.swift b/submodules/ChatListUI/Sources/ChatContextMenus.swift
-index 72ac6476..9c458414 100644
 --- a/submodules/ChatListUI/Sources/ChatContextMenus.swift
 +++ b/submodules/ChatListUI/Sources/ChatContextMenus.swift
-@@ -369,6 +369,23 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
+@@ -369,6 +369,25 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
                          }
                          
                          if !isCommunity {
@@ -11,10 +10,12 @@ index 72ac6476..9c458414 100644
 +                                let pinnedLocal = RafGramWave3.isLocallyPinned(peerId: peerId.toInt64(), accountKey: "\(rafGramAccount)")
 +                                items.append(.action(ContextMenuActionItem(text: pinnedLocal ? "إلغاء التثبيت المحلي" : "تثبيت محلي", icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Pin"), color: theme.contextMenu.primaryColor) }, action: { _, f in
 +                                    _ = RafGramWave3.toggleLocalPin(peerId: peerId.toInt64(), accountKey: "\(rafGramAccount)")
++                                    RafGramNotify.post(.rafGramFlagsChanged)
 +                                    f(.default)
 +                                })))
 +                            }
-+                            if RafGramStore.shared.isOn(.unlimitedFolders, accountPeerId: rafGramAccount) {
++                            if RafGramStore.shared.isOn(.unlimitedFolders, accountPeerId: rafGramAccount)
++                                || RafGramStore.shared.isOn(.chatCategories, accountPeerId: rafGramAccount) {
 +                                for folder in RafGramWave3.localFolders(accountKey: "\(rafGramAccount)") {
 +                                    let inFolder = folder.peerIds.contains(peerId.toInt64())
 +                                    items.append(.action(ContextMenuActionItem(text: inFolder ? "إزالة من \(folder.name)" : "إضافة إلى \(folder.name)", icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Folder"), color: theme.contextMenu.primaryColor) }, action: { _, f in
@@ -26,7 +27,7 @@ index 72ac6476..9c458414 100644
                              if isUnread {
                                  items.append(.action(ContextMenuActionItem(text: strings.ChatList_Context_MarkAsRead, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor) }, action: { _, f in
                                      let _ = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: nil).startStandalone()
-@@ -607,7 +624,7 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
+@@ -607,7 +626,7 @@ public func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id,
                      // only when the device can authenticate at all.
                      let rafGramAccountPeerId = context.account.peerId.toInt64()
                      let rafGramPeerId = peerId.toInt64()
@@ -36,32 +37,53 @@ index 72ac6476..9c458414 100644
                              let rafGramIsHidden = RafGramWave2.isHidden(peerId: rafGramPeerId, accountPeerId: rafGramAccountPeerId)
                              items.append(.action(ContextMenuActionItem(text: rafGramIsHidden ? "إظهار المحادثة (RafGram)" : "إخفاء المحادثة (RafGram)", icon: { theme in generateTintedImage(image: UIImage(bundleImageName: rafGramIsHidden ? "Chat/Context Menu/Eye" : "Chat/Context Menu/EyeLocked"), color: theme.contextMenu.primaryColor) }, action: { _, f in
 diff --git a/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift b/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift
-index 8b0f95e7..e7b25a60 100644
 --- a/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift
 +++ b/submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift
-@@ -1054,6 +1054,20 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
+@@ -1054,6 +1054,43 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
      } else if result.count == 1, case .HoleEntry = result[0] {
          return ([.HeaderEntry], true)
      }
 +    if case .chatList = mode, RafGramStore.shared.isOn(.unlimitedPins, accountPeerId: accountPeerId.toInt64()) {
 +        let local = Set(RafGramWave3.localPins(accountKey: "\(accountPeerId.toInt64())").map(\.peerId))
 +        if !local.isEmpty {
-+            let pinned = result.filter { entry in
++            var leading: [ChatListNodeEntry] = []
++            var peers: [ChatListNodeEntry] = []
++            var trailing: [ChatListNodeEntry] = []
++            var seenPeer = false
++            for entry in result {
++                if case .PeerEntry = entry {
++                    seenPeer = true
++                    peers.append(entry)
++                } else if seenPeer {
++                    trailing.append(entry)
++                } else {
++                    leading.append(entry)
++                }
++            }
++            let pinned = peers.filter { entry in
 +                if case let .PeerEntry(data) = entry { return local.contains(data.peer.peerId.toInt64()) }
 +                return false
 +            }
-+            let rest = result.filter { entry in
++            let rest = peers.filter { entry in
 +                if case let .PeerEntry(data) = entry { return !local.contains(data.peer.peerId.toInt64()) }
-+                return true
++                return false
 +            }
-+            result = pinned + rest
++            result = leading + pinned + rest + trailing
 +        }
++    }
++    if case .chatList = mode {
++        let unread = result.reduce(0) { count, entry in
++            if case let .PeerEntry(data) = entry, let readState = data.readState, readState.count > 0 || readState.markedUnread {
++                return count + 1
++            }
++            return count
++        }
++        RafGramUnreadReminder.note(unreadChats: unread, accountPeerId: accountPeerId.toInt64())
 +    }
      return (result, view.isLoading)
  }
  
 diff --git a/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift b/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
-index 0a9ca111..7e1baa59 100644
 --- a/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
 +++ b/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
 @@ -12,6 +12,7 @@ import TextFormat
@@ -88,7 +110,6 @@ index 0a9ca111..7e1baa59 100644
          if case let .replyThread(replyThreadMessage) = location, replyThreadMessage.isForumPost {
              if isUndisplayedForumTopicRoot(message, location: location, additionalData: view.additionalData) {
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 19cc0679..154fce62 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 @@ -435,7 +435,8 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
@@ -101,7 +122,7 @@ index 19cc0679..154fce62 100644
                          }
                      }
                      Queue.mainQueue().after(0.2, {
-@@ -1226,6 +1227,18 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1226,6 +1227,43 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
              })))
          }
  
@@ -117,11 +138,35 @@ index 19cc0679..154fce62 100644
 +            })))
 +        }
 +
++        if messages.count == 1, messages[0].id.peerId.namespace != Namespaces.Peer.SecretChat,
++           RafGramStore.shared.isOn(.exportRedaction, accountPeerId: context.account.peerId.toInt64()),
++           !messages[0].text.isEmpty {
++            let rafGramRedactMessage = messages[0]
++            let rafGramRedactAccount = context.account.peerId.toInt64()
++            actions.append(.action(ContextMenuActionItem(text: "نسخ مع إخفاء", icon: { theme in
++                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
++            }, action: { _, f in
++                UIPasteboard.general.string = RafGramExport.text(rafGramRedactMessage.text, accountPeerId: rafGramRedactAccount)
++                f(.default)
++            })))
++        }
++
++        if messages.count == 1, messages[0].id.peerId.namespace != Namespaces.Peer.SecretChat,
++           RafGramStore.shared.isOn(.voiceToText, accountPeerId: context.account.peerId.toInt64()),
++           let file = messages[0].media.first(where: { ($0 as? TelegramMediaFile)?.isVoice == true }) as? TelegramMediaFile,
++           let path = context.account.postbox.mediaBox.completedResourcePath(file.resource) {
++            actions.append(.action(ContextMenuActionItem(text: "تحويل إلى نص", icon: { theme in
++                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Message"), color: theme.contextMenu.primaryColor)
++            }, action: { _, f in
++                RafGramVoiceText.present(path: path)
++                f(.default)
++            })))
++        }
++
          if messages.count == 1, canStopOwnLiveLocation(message: message, timestamp: Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)) {
              actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Map_StopLiveLocation, icon: { theme in
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/LocationOff"), color: theme.actionSheet.primaryTextColor)
 diff --git a/submodules/TelegramUI/Sources/TransformOutgoingMessageMedia.swift b/submodules/TelegramUI/Sources/TransformOutgoingMessageMedia.swift
-index 90bb9a51..8a10e8d5 100644
 --- a/submodules/TelegramUI/Sources/TransformOutgoingMessageMedia.swift
 +++ b/submodules/TelegramUI/Sources/TransformOutgoingMessageMedia.swift
 @@ -6,6 +6,7 @@ import SwiftSignalKit

@@ -142,7 +142,7 @@ public final class RafGramProxyPool {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrAccount as String: secretsTag]
         let attrs: [String: Any] = [kSecValueData as String: data,
-                                    kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+                                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         if SecItemUpdate(query as CFDictionary, attrs as CFDictionary) == errSecItemNotFound {
             var add = query; add.merge(attrs) { _, new in new }
             SecItemAdd(add as CFDictionary, nil)
@@ -262,12 +262,20 @@ public final class RafGramProxyPool {
     /// return the client to Direct.
     public func considerDirectFailback() {
         guard RafGramStore.shared.isOn(.proxyWatchdog), activeId != nil else { return }
-        guard Date().timeIntervalSince(lastDirectProbe) >= 300 else { return }
-        lastDirectProbe = Date()
-        guard let probeDirect else { return }
+        lock.lock()
+        let due = Date().timeIntervalSince(lastDirectProbe) >= 300
+        if due { lastDirectProbe = Date() }
         let proxyMs = entries.first { $0.id == activeId }?.ewmaMs
+        lock.unlock()
+        guard due, let probeDirect else { return }
         probeDirect { [weak self] directMs in
-            guard let self, let directMs, let proxyMs, proxyMs > 0 else { return }
+            guard let self else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard let directMs, let proxyMs, proxyMs > 0 else {
+                self.failbackWins = 0
+                return
+            }
             if directMs < proxyMs * 0.8 {
                 self.failbackWins += 1
             } else {
@@ -276,9 +284,12 @@ public final class RafGramProxyPool {
             if self.failbackWins >= 2 {
                 self.activeId = nil
                 self.statusAr = "رجعنا للمباشر — الاتصال المباشر أسرع"
-                self.activate?(nil)
                 self.failbackWins = 0
-                RafGramNotify.post(.rafGramFlagsChanged)
+                let activate = self.activate
+                DispatchQueue.main.async {
+                    activate?(nil)
+                    RafGramNotify.post(.rafGramFlagsChanged)
+                }
             }
         }
     }

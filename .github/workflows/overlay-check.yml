@@ -19,6 +19,9 @@ jobs:
       - name: Companion tests
         run: python3 companion/tests/test_companion.py
 
+      - name: Overlay logic tests
+        run: python3 tools/test_rafgram_logic.py
+
       - name: Apply patches on pinned upstream
         run: |
           git clone --depth 1 --branch release-13.5 https://github.com/TelegramMessenger/Telegram-iOS.git upstream

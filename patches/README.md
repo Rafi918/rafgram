@@ -50,3 +50,4 @@ Status and honest limits: docs/WAVE2_AR.md.
 - 0026 keyword filters, bookmarks, local pins/folders, clean-link
   copy, EXIF strip, fallback-PIN chat menu
 - 0027 Direct-first failback probe + AccountUtils defaults fallback
+- 0028 streamer mode masks phone and username on the Settings header

@@ -38,7 +38,10 @@ final class RafGramFeatureListViewController: UITableViewController {
                 .feature(.forwardNoSource), .feature(.keywordFilters), .navKeywords,
                 .feature(.bookmarks), .navBookmarks, .feature(.unlimitedPins), .navPins,
                 .feature(.unlimitedFolders), .navFolders, .feature(.stripExif),
-                .feature(.cleanLinks),
+                .feature(.cleanLinks), .feature(.streamerMode),
+                .feature(.exportRedaction), .feature(.unreadReminder),
+                .feature(.voiceToText), .feature(.chatCategories),
+                .feature(.decoyPIN), .navDecoy,
             ]
         case .accounts:
             return [.addAccount, .feature(.unlimitedAccounts)]
@@ -136,6 +139,9 @@ final class RafGramFeatureListViewController: UITableViewController {
         case .navDiagnostics:
             cell.textLabel?.text = t("التشخيص", "Diagnostics")
             cell.accessoryType = .disclosureIndicator
+        case .navDecoy:
+            cell.textLabel?.text = t("رمز وهمي", "Decoy PIN")
+            cell.accessoryType = .disclosureIndicator
         case .addAccount:
             cell.textLabel?.text = t("إضافة حساب", "Add account")
             cell.accessoryType = .disclosureIndicator
@@ -198,6 +204,8 @@ final class RafGramFeatureListViewController: UITableViewController {
             navigationController?.pushViewController(RafGramLocalFoldersViewController(), animated: true)
         case .navDiagnostics:
             navigationController?.pushViewController(RafGramConnectionDiagnosticsViewController(), animated: true)
+        case .navDecoy:
+            navigationController?.pushViewController(RafGramDecoyPINViewController(), animated: true)
         case .addAccount:
             break
         }
@@ -208,7 +216,7 @@ extension RafGramSettingsViewController {
     enum PageRow {
         case feature(RafGramFeature)
         case navGhostExceptions, navHidden, navPIN, navSaved, navFont, navWallpaper
-        case navKeywords, navBookmarks, navPins, navFolders, navDiagnostics
+        case navKeywords, navBookmarks, navPins, navFolders, navDiagnostics, navDecoy
         case addAccount, wipe
     }
 }
@@ -400,6 +408,28 @@ final class RafGramGhostExceptionsViewController: UITableViewController {
         guard editingStyle == .delete, indexPath.row < ids.count else { return }
         RafGramStore.shared.setGhostOverride(nil, peerId: ids[indexPath.row], accountPeerId: Int64(RafGramStore.shared.accountKey) ?? 0)
         tableView.reloadData()
+    }
+}
+
+final class RafGramDecoyPINViewController: UITableViewController {
+    init() { super.init(style: .insetGrouped); title = "رمز وهمي" }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "d") ?? UITableViewCell(style: .default, reuseIdentifier: "d")
+        cell.textLabel?.text = "تعيين الرمز الوهمي"
+        cell.accessoryType = .disclosureIndicator
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let alert = UIAlertController(title: "رمز وهمي", message: "يفتح خزنة فارغة", preferredStyle: .alert)
+        alert.addTextField { $0.isSecureTextEntry = true; $0.keyboardType = .numberPad }
+        alert.addAction(UIAlertAction(title: "حفظ", style: .default) { _ in
+            RafGramWave3.setDecoyPIN(alert.textFields?.first?.text ?? "", accountKey: RafGramStore.shared.accountKey)
+        })
+        alert.addAction(UIAlertAction(title: "إلغاء", style: .cancel))
+        present(alert, animated: true)
     }
 }
 

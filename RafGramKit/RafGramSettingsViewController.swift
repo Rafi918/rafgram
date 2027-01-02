@@ -687,6 +687,27 @@ final class RafGramArchiveViewController: UITableViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if RafGramStore.shared.isOn(.decoyPIN) {
+            let alert = UIAlertController(title: "رمز الخزنة", message: nil, preferredStyle: .alert)
+            alert.addTextField { $0.isSecureTextEntry = true; $0.keyboardType = .numberPad }
+            alert.addAction(UIAlertAction(title: "فتح", style: .default) { [weak self] _ in
+                let pin = alert.textFields?.first?.text ?? ""
+                if RafGramDecoyVault.unlockIfDecoy(pin, accountKey: RafGramStore.shared.accountKey) {
+                    self?.authenticated = true
+                    self?.entries = []
+                    self?.tableView.reloadData()
+                    return
+                }
+                RafGramDecoyVault.clear()
+                RafGramBiometricGate.run(reason: "فتح الخزنة") {
+                    self?.authenticated = true
+                    self?.reloadEntries()
+                }
+            })
+            alert.addAction(UIAlertAction(title: "إلغاء", style: .cancel))
+            present(alert, animated: true)
+            return
+        }
         RafGramBiometricGate.run(reason: "فتح الخزنة") { [weak self] in
             self?.authenticated = true
             self?.reloadEntries()

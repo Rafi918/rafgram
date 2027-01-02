@@ -4,7 +4,6 @@
 import Foundation
 import ImageIO
 import UIKit
-import UniformTypeIdentifiers
 
 public enum RafGramLinks {
     private static let trackingKeys: Set<String> = [
@@ -47,15 +46,13 @@ public enum RafGramExifStrip {
             return data
         }
         let output = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(output, type, 1, nil) else {
+        guard let dest = CGImageDestinationCreateWithData(output, type, 1, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return data
         }
-        let props: [CFString: Any] = [
-            kCGImageDestinationMetadata: NSNull(),
-            kCGImagePropertyOrientation: CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
-                .flatMap { ($0 as NSDictionary)[kCGImagePropertyOrientation] } ?? 1
-        ]
-        CGImageDestinationAddImageFromSource(dest, source, 0, props as CFDictionary)
+        // Re-encode pixels only. Passing a null metadata dictionary is not
+        // a documented strip; omitting properties drops GPS/camera tags.
+        CGImageDestinationAddImage(dest, image, nil)
         guard CGImageDestinationFinalize(dest) else { return data }
         return output as Data
     }
@@ -67,6 +64,11 @@ public enum RafGramBiometricGate {
     public static func run(reason: String, work: @escaping () -> Void) {
         let account = Int64(RafGramStore.shared.accountKey) ?? 0
         guard RafGramStore.shared.isOn(.biometricVault, accountPeerId: account) else {
+            DispatchQueue.main.async(execute: work)
+            return
+        }
+        // No device lock and no fallback PIN: do not trap the vault.
+        guard RafGramWave2.canAuthenticate || RafGramWave2.hasFallbackPIN else {
             DispatchQueue.main.async(execute: work)
             return
         }

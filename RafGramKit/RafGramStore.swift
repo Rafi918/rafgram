@@ -279,11 +279,13 @@ public enum RafGramFeature: String, CaseIterable {
          .callConfirmation, .outgoingBold, .forwardNoSource,
          .askBeforeSending, .disableAutoDownload, .ghostVoice,
          .ghostSendRead, .stripExif, .cleanLinks, .biometricVault,
-         .keywordFilters, .bookmarks, .unlimitedPins, .unlimitedFolders].contains(self)
+         .keywordFilters, .bookmarks, .unlimitedPins, .unlimitedFolders,
+         .streamerMode, .decoyPIN, .exportRedaction, .unreadReminder,
+         .voiceToText, .chatCategories].contains(self)
     }
 
-    /// Safe defaults only. Ghost, anti-delete, view-once, restricted
-    /// save and sponsored hiding stay OFF until the user opts in.
+    /// Watchdog, deleted/edited retention, and vault lock default on.
+    /// Ghost, view-once, restricted save, and sponsored hiding stay OFF.
     public var defaultOn: Bool { [.proxyWatchdog, .keepDeleted, .keepEdited, .biometricVault].contains(self) }
     /// Risky = enabling shows the Telegram-terms warning. Hidden chats
     /// and chat lock are purely local (audit 2027-01-02) and must not
@@ -348,6 +350,34 @@ public final class RafGramStore {
     private init() {
         // App group may be unavailable under free signing; fall back safely.
         self.defaults = RafGramDefaults.shared
+        migrateLegacyDefaultOnFlags()
+    }
+
+    /// Builds before this change defaulted deleted/edited retention and
+    /// sponsored hiding to ON without writing a key. An upgrade that
+    /// already has any RafGram key keeps that previous behavior; a fresh
+    /// install gets the new OFF defaults.
+    private func migrateLegacyDefaultOnFlags() {
+        let marker = "rafgram.defaultsSchema.v2"
+        guard !defaults.bool(forKey: marker) else { return }
+        let existing = defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix("rafgram.") && $0 != marker }
+        if existing {
+            let accountKeys = Set(defaults.dictionaryRepresentation().keys.compactMap { key -> String? in
+                guard key.hasPrefix("rafgram.") else { return nil }
+                let parts = key.split(separator: ".")
+                guard parts.count >= 3 else { return nil }
+                return String(parts[1])
+            })
+            for feature in [RafGramFeature.keepDeleted, .keepEdited, .hideSponsored] {
+                for account in accountKeys {
+                    let flagKey = key(feature, accountKey: account)
+                    if defaults.object(forKey: flagKey) == nil {
+                        defaults.set(true, forKey: flagKey)
+                    }
+                }
+            }
+        }
+        defaults.set(true, forKey: marker)
     }
 
     private func key(_ feature: RafGramFeature, accountKey: String) -> String {
