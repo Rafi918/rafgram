@@ -1,0 +1,41 @@
+diff --git a/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
+index d03e17cc..be8c99af 100644
+--- a/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
++++ b/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
+@@ -834,8 +834,35 @@ func rafGramApplyingOutgoingBold(accountPeerId: PeerId, messages: [EnqueueMessag
+     }
+ }
+ 
++/// RafGram forward without source: when enabled, every forward leaves
++/// with Telegram's own hide-sender-name flag (the same official option
++/// the forward panel offers per forward), so no «forwarded from» line
++/// appears. Saved Messages keeps its source — that line is the point
++/// there. Captions keep whatever the user chose in the panel.
++func rafGramApplyingForwardNoSource(accountPeerId: PeerId, peerId: PeerId, messages: [EnqueueMessage]) -> [EnqueueMessage] {
++    guard peerId != accountPeerId,
++          RafGramStore.shared.isOn(.forwardNoSource, accountPeerId: accountPeerId.toInt64()) else {
++        return messages
++    }
++    return messages.map { message in
++        guard case let .forward(source, threadId, grouping, attributes, correlationId) = message else {
++            return message
++        }
++        var updated = attributes
++        if let index = updated.firstIndex(where: { $0 is ForwardOptionsMessageAttribute }),
++           let existing = updated[index] as? ForwardOptionsMessageAttribute {
++            guard !existing.hideNames else { return message }
++            updated[index] = ForwardOptionsMessageAttribute(hideNames: true, hideCaptions: existing.hideCaptions)
++        } else {
++            updated.append(ForwardOptionsMessageAttribute(hideNames: true, hideCaptions: false))
++        }
++        return .forward(source: source, threadId: threadId, grouping: grouping, attributes: updated, correlationId: correlationId)
++    }
++}
++
+ public func enqueueMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
+-    let messages = rafGramApplyingOutgoingBold(accountPeerId: account.peerId, messages: messages)
++    let messages = rafGramApplyingForwardNoSource(accountPeerId: account.peerId, peerId: peerId,
++        messages: rafGramApplyingOutgoingBold(accountPeerId: account.peerId, messages: messages))
+     let scheduledBatch = messages.allSatisfy { message in
+         message.attributes.contains { attribute in
+             guard let schedule = attribute as? OutgoingScheduleInfoMessageAttribute else { return false }

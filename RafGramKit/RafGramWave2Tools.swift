@@ -1167,6 +1167,8 @@ public final class RafGramSuperSearchViewController: UITableViewController, UISe
     private var hits: [RafGramSearchHit] = []
     private var scope: RafGramSuperSearch.Scope = .all
     private var query = ""
+    private var searchWork: DispatchWorkItem?
+    private var searchGeneration = 0
 
     public init() {
         super.init(style: .insetGrouped)
@@ -1190,13 +1192,22 @@ public final class RafGramSuperSearchViewController: UITableViewController, UISe
 
     public func updateSearchResults(for searchController: UISearchController) {
         query = searchController.searchBar.text ?? ""
-        runSearch()
+        // Debounce: a full vault+FTS scan per keystroke is the search
+        // screen's heaviness. Only the latest query runs, and stale
+        // completions are dropped by generation.
+        searchWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.runSearch() }
+        searchWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     private func runSearch() {
+        searchGeneration += 1
+        let generation = searchGeneration
         RafGramSuperSearch.shared.search(query: query, scope: scope) { [weak self] hits in
-            self?.hits = hits
-            self?.tableView.reloadData()
+            guard let self, generation == self.searchGeneration else { return }
+            self.hits = hits
+            self.tableView.reloadData()
         }
     }
 

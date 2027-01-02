@@ -118,9 +118,9 @@ public enum RafGramFeature: String, CaseIterable {
         case .hideStories: return "إخفاء شريط القصص من القائمة"
         case .hiddenChats: return "إخفاء محادثات خلف قفل الجهاز"
         case .chatLock: return "بصمة أو رمز قبل فتح محادثة"
-        case .templates: return "نصوص جاهزة ترسلها بضغطة"
+        case .templates: return "نصوص جاهزة للنسخ والمشاركة من الأدوات"
         case .reminders: return "تذكير بأي رسالة بوقتها"
-        case .downloadManager: return "قائمة تنزيل بحدود سرعة وشبكة"
+        case .downloadManager: return "قائمة تنزيل بحدود تزامن وواي-فاي"
         case .superSearch: return "بحث بمحادثاتك وأرشيفك على الجهاز"
         case .translation: return "زر ترجمة بأي رسالة، للعربية افتراضياً ومجاناً"
         case .unlimitedAccounts: return "تجاوز حد الحسابات المعتاد"
@@ -198,6 +198,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .downloadManager: return "Downloads"
         case .superSearch: return "Search"
         case .translation: return "Translation"
+        case .autoTranslate: return "Auto-translate"
         case .unlimitedAccounts: return "Unlimited accounts"
         case .callConfirmation: return "Call confirmation"
         case .outgoingBold: return "My messages bold for everyone"
@@ -224,9 +225,9 @@ public enum RafGramFeature: String, CaseIterable {
         case .hideStories: return "Hide the stories strip from the chat list"
         case .hiddenChats: return "Hide chats behind your device lock"
         case .chatLock: return "Biometrics or passcode before opening a chat"
-        case .templates: return "Ready texts you send with one tap"
+        case .templates: return "Ready texts to copy and share from Tools"
         case .reminders: return "Get reminded about any message on time"
-        case .downloadManager: return "Download queue with speed and network limits"
+        case .downloadManager: return "Download queue with concurrency and Wi-Fi limits"
         case .superSearch: return "Search your chats and on-device archive"
         case .translation: return "Translate button on any message, to Arabic by default, free"
         case .autoTranslate: return "Channels and groups to Arabic automatically, free; on-device first, Telegram server if that fails. Turn it off per chat from its translation bar"
@@ -299,6 +300,12 @@ public final class RafGramStore {
     /// Archive writes (Keychain + AES-GCM + atomic file) run off the
     /// update path; a burst of deletions must not stall the UI/network.
     private let archiveQueue = DispatchQueue(label: "me.devrafi.rafgram.archive", qos: .utility)
+    /// Bounded archive backlog: a mass delete/edit burst must not queue
+    /// thousands of encrypted file writes behind the UI. Excess entries
+    /// are dropped (the in-place badge still shows) rather than letting
+    /// the queue grow without limit.
+    private var pendingArchiveWrites = 0
+    private static let maxPendingArchiveWrites = 200
 
     /// Account key is synced by the app when an account becomes primary
     /// (SharedAccountContext, patch 0004) and again when RafGram settings
@@ -470,9 +477,16 @@ public final class RafGramStore {
     }
 
     public func archive(_ entry: ArchiveEntry, accountKey: String) {
+        lock.lock()
+        guard pendingArchiveWrites < Self.maxPendingArchiveWrites else { lock.unlock(); return }
+        pendingArchiveWrites += 1
+        lock.unlock()
         archiveQueue.async { [weak self] in
-            guard let self,
-                  let json = try? JSONEncoder().encode(entry),
+            guard let self else { return }
+            defer {
+                self.lock.lock(); self.pendingArchiveWrites -= 1; self.lock.unlock()
+            }
+            guard let json = try? JSONEncoder().encode(entry),
                   let sealed = self.seal(json, accountKey: accountKey) else { return }
             let name = entry.id.replacingOccurrences(of: ":", with: "_") + ".vault"
             try? sealed.write(to: self.vaultDir(accountKey: accountKey).appendingPathComponent(name),

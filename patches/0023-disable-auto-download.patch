@@ -1,0 +1,39 @@
+diff --git a/submodules/TelegramUIPreferences/BUILD b/submodules/TelegramUIPreferences/BUILD
+--- a/submodules/TelegramUIPreferences/BUILD
++++ b/submodules/TelegramUIPreferences/BUILD
+@@ -12,6 +12,7 @@
+     deps = [
+         "//submodules/TelegramCore:TelegramCore",
+         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
++        "//RafGramKit:RafGramKit",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TelegramUIPreferences/Sources/MediaAutoDownloadSettings.swift b/submodules/TelegramUIPreferences/Sources/MediaAutoDownloadSettings.swift
+--- a/submodules/TelegramUIPreferences/Sources/MediaAutoDownloadSettings.swift
++++ b/submodules/TelegramUIPreferences/Sources/MediaAutoDownloadSettings.swift
+@@ -1,4 +1,5 @@
+ import Foundation
+ import UIKit
+ import SwiftSignalKit
+ import TelegramCore
++import RafGramKit
+@@ -567,4 +568,12 @@
+ public func shouldDownloadMediaAutomatically(settings: MediaAutoDownloadSettings, peerType: MediaAutoDownloadPeerType, networkType: MediaAutoDownloadNetworkType, authorPeerId: EnginePeer.Id? = nil, contactsPeerIds: Set<EnginePeer.Id> = Set(), media: EngineMedia?, isStory: Bool = false, isAd: Bool = false) -> Bool {
++    // RafGram disable auto-download: one switch for every network,
++    // checked before the ad/sticker bypasses below that even the
++    // native per-network off switches do not stop. Manual download
++    // on tap is untouched. Upstream settings are account-manager
++    // wide, so this flag follows the primary account.
++    if RafGramStore.shared.isOn(.disableAutoDownload) {
++        return false
++    }
+     if isAd {
+         return true
+     }
+@@ -604,2 +613,5 @@
+ public func shouldPredownloadMedia(settings: MediaAutoDownloadSettings, peerType: MediaAutoDownloadPeerType, networkType: MediaAutoDownloadNetworkType, media: EngineMedia) -> Bool {
++    if RafGramStore.shared.isOn(.disableAutoDownload) {
++        return false
++    }
+     if #available(iOSApplicationExtension 10.3, *) {

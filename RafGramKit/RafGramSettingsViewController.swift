@@ -54,7 +54,8 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
             .feature(.unlimitedAccounts),
         ]),
         Section(titleAr: "المحادثة", titleEn: "Chat", rows: [
-            .feature(.outgoingBold), .feature(.templates), .feature(.reminders), .feature(.callConfirmation),
+            .feature(.outgoingBold), .feature(.forwardNoSource), .feature(.askBeforeSending),
+            .feature(.templates), .feature(.reminders), .feature(.callConfirmation),
         ]),
         Section(titleAr: "الواجهة", titleEn: "Interface", rows: [
             .nav(.font), .nav(.wallpaper), .feature(.hideStories), .feature(.hideSponsored),
@@ -76,7 +77,8 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
                     .feature(.hiddenChats), .feature(.chatLock), .nav(.hiddenLocked),
                 ]),
         Section(titleAr: "الميزات", titleEn: "Features", rows: [
-            .feature(.superSearch), .feature(.translation), .feature(.autoTranslate), .feature(.downloadManager),
+            .feature(.superSearch), .feature(.translation), .feature(.autoTranslate),
+            .feature(.downloadManager), .feature(.disableAutoDownload),
         ]),
         Section(titleAr: "اللغة", titleEn: "Language", rows: [
             .language(.ar), .language(.en),
@@ -269,6 +271,9 @@ public final class RafGramSettingsViewController: UITableViewController, UISearc
         case .unlimitedAccounts: return icon("person.2.fill", .systemCyan)
         case .callConfirmation: return icon("phone.fill", .systemGreen)
         case .outgoingBold: return icon("bold", .systemBrown)
+        case .forwardNoSource: return icon("arrowshape.turn.up.right.fill", .systemBlue)
+        case .askBeforeSending: return icon("hand.raised.fill", .systemOrange)
+        case .disableAutoDownload: return icon("icloud.slash.fill", .systemRed)
         default: return icon("slider.horizontal.3", .systemGray)
         }
     }
@@ -851,7 +856,7 @@ final class RafGramWallpaperViewController: UITableViewController, UIImagePicker
         section == 0 ? "معاينة فورية" : "التحكم"
     }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? 1 : 5
+        section == 0 ? 1 : 4
     }
     override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
         indexPath.section == 0 ? 180 : UITableView.automaticDimension
@@ -891,8 +896,8 @@ final class RafGramWallpaperViewController: UITableViewController, UIImagePicker
             sl.addTarget(self, action: #selector(dimChanged(_:)), for: .valueChanged)
             cell.accessoryView = sl
         default:
-            cell.textLabel?.text = "خلفية لكل محادثة"
-            cell.detailTextLabel?.text = "من داخل المحادثة تختار خلفيتها الخاصة"
+            cell.textLabel?.text = nil
+            cell.detailTextLabel?.text = nil
         }
         return cell
     }

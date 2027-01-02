@@ -38,3 +38,9 @@ Status and honest limits: docs/WAVE2_AR.md.
   third-party translator. Secret chats stay excluded upstream.
 - 0019 edited history in message context menu (tap-only targeted decrypt)
 - 0020 navigation stack fix: default chat navigation never stacks on a stale chat/forum list
+- 0021 forward without source: official hide-sender-name flag on every
+  forward at the enqueue funnel (Saved Messages excluded)
+- 0022 ask before sending: voice release shows the preview draft,
+  stickers confirm first (gifts already confirm natively, excluded)
+- 0023 disable auto-download: one switch in both auto-download
+  decisions, before the ad/sticker bypasses native switches miss

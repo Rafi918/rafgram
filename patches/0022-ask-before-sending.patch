@@ -1,0 +1,65 @@
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerPaidMessage.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerPaidMessage.swift
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerPaidMessage.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerPaidMessage.swift
+@@ -13,5 +13,18 @@
+ import TelegramPresentationData
+ import TelegramNotices
++import PresentationDataUtils
++import RafGramKit
+ 
+ extension ChatControllerImpl {
++    /// RafGram ask-before-sending (sticker): confirm first, then run
++    /// the original send path. Cancelling simply never calls the
++    /// completion, exactly like dismissing the paid-message alert.
++    func presentRafGramStickerConfirmationIfNeeded(completion: @escaping () -> Void) {
++        guard RafGramStore.shared.isOn(.askBeforeSending, accountPeerId: self.context.account.peerId.toInt64()) else {
++            completion()
++            return
++        }
++        self.present(textAlertController(context: self.context, updatedPresentationData: self.updatedPresentationData, title: "إرسال الملصق؟", text: "سؤال قبل الإرسال مفعّل بإعدادات RafGram", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: self.presentationData.strings.Common_OK, action: { completion() })]), in: .window(.root))
++    }
++
+     func presentPaidMessageAlertIfNeeded(count: Int32 = 1, forceDark: Bool = false, alwaysAsk: Bool = false, completion: @escaping (Bool) -> Void) {
+diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
+--- a/submodules/TelegramUI/Sources/ChatController.swift
++++ b/submodules/TelegramUI/Sources/ChatController.swift
+@@ -2623,4 +2623,8 @@
+             }
+             
+-            strongSelf.presentPaidMessageAlertIfNeeded(completion: { [weak strongSelf] postpone in
++            strongSelf.presentRafGramStickerConfirmationIfNeeded { [weak strongSelf] in
++                guard let strongSelf else {
++                    return
++                }
++                strongSelf.presentPaidMessageAlertIfNeeded(completion: { [weak strongSelf] postpone in
+                 guard let strongSelf else {
+@@ -2823,6 +2827,7 @@
+                     } else {
+                         doSend(nil)
+                     }
+                 }
+             })
++            }
+             return true
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift
+@@ -28,3 +28,4 @@
+ import ScreenCaptureDetection
+ import GalleryUI
+ import OpenInExternalAppUI
++import RafGramKit
+@@ -283,5 +284,13 @@
+         var sendImmediately = false
+         if let _ = self.presentationInterfaceState.sendPaidMessageStars, case .send = action {
+             updatedAction = .preview
+             sendImmediately = true
+         }
++        // RafGram ask-before-sending (voice): releasing the mic shows
++        // the preview draft instead of sending, the same path slowmode
++        // and paid messages use. The explicit send button in the
++        // preview is the confirmation; round video is not affected.
++        if case .send = updatedAction, self.audioRecorderValue != nil,
++           RafGramStore.shared.isOn(.askBeforeSending, accountPeerId: self.context.account.peerId.toInt64()) {
++            updatedAction = .preview
++        }
