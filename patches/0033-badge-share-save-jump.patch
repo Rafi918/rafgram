@@ -159,7 +159,7 @@ diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Pe
                          self?.openChatWithMessageSearch()
                      })))
                  }
-+                if RafGramStore.shared.isOn(.jumpToFirstMessage, accountPeerId: self.context.account.peerId.toInt64()) {
++                if RafGramStore.shared.isOn(.jumpToFirstMessage, accountPeerId: strongSelf.context.account.peerId.toInt64()) {
 +                    items.append(.action(ContextMenuActionItem(text: "أول رسالة", icon: { theme in
 +                        generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Search"), color: theme.contextMenu.primaryColor)
 +                    }, action: { [weak self] _, f in
