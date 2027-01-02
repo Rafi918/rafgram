@@ -68,3 +68,5 @@ Status and honest limits: docs/WAVE2_AR.md.
 - 0035 chat-open gate recovery: unreadable privacy sets quarantine
   after successful authentication instead of looping forever; unread
   scan and keyword rules leave the per-rebuild/per-message hot paths
+- 0036 tap-path diagnostics behind the hidden Diagnostics switch, and
+  chat-open translation no longer waits forever for a second message
