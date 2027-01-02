@@ -104,7 +104,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .ghostSendRead: return "مقروء عند الرد فقط"
         case .stripExif: return "مسح بيانات الصور"
         case .cleanLinks: return "نسخ رابط نظيف"
-        case .biometricVault: return "قفل الخزنة"
+        case .biometricVault: return "قفل الحفظ"
         }
     }
 
@@ -180,7 +180,7 @@ public enum RafGramFeature: String, CaseIterable {
         case .ghostSendRead: return "تأكيد القراءة يصل فقط بعد أن ترد في المحادثة"
         case .stripExif: return "إزالة الموقع وبيانات الكاميرا قبل إرسال الصور"
         case .cleanLinks: return "نسخ الروابط بعد حذف معاملات التتبع"
-        case .biometricVault: return "بصمة أو رمز قبل فتح الخزنة أو تصديرها"
+        case .biometricVault: return "بصمة أو رمز قبل فتح الحفظ أو تصديره"
         }
     }
 

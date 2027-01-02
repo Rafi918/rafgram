@@ -93,7 +93,7 @@
 - **بحث**: المساعد يستبعد `Namespaces.Peer.SecretChat`، ويقصّ 250 لكل
   variant و1000 إجمالاً مع dedupe؛ و`RafGramSuperSearch` يقصّ المعالجة إلى
   1000 والنتيجة إلى `maxHits = 300`.
-- **مسح الخزنة**: `wipeArchive()` يمسح ملفات حسابه و`clearRegistry` لسجل
+- **مسح الحفظ**: `wipeArchive()` يمسح ملفات حسابه و`clearRegistry` لسجل
   الوسائط وin-flight الخاصة بالحساب، وينشر flags-changed.
 - **تنزيل**: تعيين `telegramExecutor` يطلق `pump()` (didSet)، و
   `activate()` تُستدعى عند الربط/تفعيل الحساب.
