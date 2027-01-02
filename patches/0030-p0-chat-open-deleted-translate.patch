@@ -240,18 +240,51 @@
                              let _ = updateChatTranslationState(engine: context.engine, peerId: peerId, threadId: threadId, state: state).start()
 --- a/submodules/TranslateUI/Sources/Translate.swift
 +++ b/submodules/TranslateUI/Sources/Translate.swift
-@@ -197,7 +197,10 @@
-     // The translation itself still runs through the existing per-message
-     // path (messages.translateText / iOS system sheet); secret chats keep
-     // their upstream exclusion in the context menu.
+@@ -191,16 +191,10 @@
+ }
+ 
+ public func canTranslateText(context: AccountContext, text: String, showTranslate: Bool, showTranslateIfTopical: Bool = false, ignoredLanguages: [String]?) -> (canTranslate: Bool, language: String?) {
+-    // RafGram translation: when its switch is on, Translate is always offered
+-    // for a message with letters — regardless of the stock show-translate
+-    // setting, the ignored-languages list, or the server translation config.
+-    // The translation itself still runs through the existing per-message
+-    // path (messages.translateText / iOS system sheet); secret chats keep
+-    // their upstream exclusion in the context menu.
 -    let rafGramTranslation = RafGramWave2.isEnabled(.translation, accountPeerId: context.account.peerId.toInt64())
+-    let effectiveShowTranslate = showTranslate || rafGramTranslation
+-    let effectiveIgnoredLanguages: [String]? = rafGramTranslation ? [] : ignoredLanguages
+-    guard effectiveShowTranslate || showTranslateIfTopical, text.count > 0 else {
 +    // Per-message Translate is always offered for foreign text. The old
 +    // global switch is no longer required: the chat bar and this action
 +    // are the entry points, and secret chats are excluded by the menu.
-+    let rafGramTranslation = true
-     let effectiveShowTranslate = showTranslate || rafGramTranslation
-     let effectiveIgnoredLanguages: [String]? = rafGramTranslation ? [] : ignoredLanguages
-     guard effectiveShowTranslate || showTranslateIfTopical, text.count > 0 else {
++    guard text.count > 0 else {
+         return (false, nil)
+     }
+ 
+@@ -218,19 +212,17 @@
+     default:
+         break
+     }
+-    if rafGramTranslation {
+-        translateButtonAvailable = true
+-    }
++    translateButtonAvailable = true
+         
+     if #available(iOS 12.0, *) {
+         if context.sharedContext.immediateExperimentalUISettings.disableLanguageRecognition {
+             return (true, nil)
+         }
+                 
+-        let dontTranslateLanguages = effectiveIgnoredTranslationLanguages(context: context, ignoredLanguages: effectiveIgnoredLanguages)
++        let dontTranslateLanguages = effectiveIgnoredTranslationLanguages(context: context, ignoredLanguages: [])
+ 
+-        let availability = translationAvailability(text: text, showTranslate: effectiveShowTranslate, showTranslateIfTopical: showTranslateIfTopical, translateButtonAvailable: translateButtonAvailable, dontTranslateLanguages: dontTranslateLanguages)
+-        if rafGramTranslation && !availability.canTranslate && text.rangeOfCharacter(from: .letters) != nil {
++        let availability = translationAvailability(text: text, showTranslate: true, showTranslateIfTopical: showTranslateIfTopical, translateButtonAvailable: translateButtonAvailable, dontTranslateLanguages: dontTranslateLanguages)
++        if !availability.canTranslate && text.rangeOfCharacter(from: .letters) != nil {
+             // Language detection missed (short/mixed text): still offer it.
+             return (true, availability.language)
+         }
 --- a/submodules/TelegramUI/Sources/ChatControllerContentData.swift
 +++ b/submodules/TelegramUI/Sources/ChatControllerContentData.swift
 @@ -2236,14 +2236,16 @@
