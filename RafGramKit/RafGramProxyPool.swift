@@ -164,8 +164,8 @@ public final class RafGramProxyPool {
         if migratedPlaintext { save() }
     }
 
-    private func save() {
-        saveSecrets()
+    private func save(includeSecrets: Bool = true) {
+        if includeSecrets { saveSecrets() }
         // UserDefaults holds metadata only — never secrets or passwords.
         let scrubbed = entries.map { entry -> RafGramProxyEntry in
             var copy = entry; copy.secretHex = ""; copy.username = nil; copy.password = nil; return copy
@@ -219,9 +219,22 @@ public final class RafGramProxyPool {
             } else {
                 entries[i].consecutiveFailures += 1
             }
-            save()
+            // Stats only: never rewrite Keychain secrets per check
+            // result, and coalesce metadata writes off the main thread.
+            scheduleStatsSave()
         }
         lock.unlock()
+    }
+
+    private var statsSaveWork: DispatchWorkItem?
+    private func scheduleStatsSave() {
+        statsSaveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock(); self.save(includeSecrets: false); self.lock.unlock()
+        }
+        statsSaveWork = work
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1, execute: work)
     }
 
     /// Pick the best healthy entry; fall back to direct when none works.

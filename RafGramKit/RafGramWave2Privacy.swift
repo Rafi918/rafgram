@@ -236,16 +236,21 @@ public enum RafGramWave2 {
     /// Returns false when the device has no passcode/biometrics to check
     /// against, so a removed device passcode cannot trap the chat forever.
     public static func needsAuthentication(peerId: Int64, accountPeerId: Int64) -> Bool {
-        guard canAuthenticate || hasFallbackPIN else { return false }
+        // Flags + sets first: LAContext/Keychain must not be paid on
+        // every chat open when lock/hidden are off (the common case).
+        let lockOn = isEnabled(.chatLock, accountPeerId: accountPeerId)
+        let hiddenOn = isEnabled(.hiddenChats, accountPeerId: accountPeerId)
+        guard lockOn || hiddenOn else { return false }
         let sets = privacySets(accountPeerId: accountPeerId)
+        guard (lockOn && sets.locked.contains(peerId))
+            || (hiddenOn && sets.hidden.contains(peerId)) else { return false }
+        guard canAuthenticate || hasFallbackPIN else { return false }
         lock.lock(); defer { lock.unlock() }
-        if isEnabled(.chatLock, accountPeerId: accountPeerId),
-           sets.locked.contains(peerId),
+        if lockOn, sets.locked.contains(peerId),
            !sessionActive(unlockedUntil, peerId: peerId, accountPeerId: accountPeerId) {
             return true
         }
-        if isEnabled(.hiddenChats, accountPeerId: accountPeerId),
-           sets.hidden.contains(peerId),
+        if hiddenOn, sets.hidden.contains(peerId),
            !sessionActive(revealedUntil, peerId: peerId, accountPeerId: accountPeerId) {
             if let until = revealAllUntil[accountPeerId], until > Date() {
                 return false

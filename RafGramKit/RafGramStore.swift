@@ -362,16 +362,18 @@ public final class RafGramStore {
 
     /// Settings-screen language, global across accounts (it is a
     /// display choice, not per-account data). Defaults to Arabic.
+    private var cachedSettingsLanguage: RafGramSettingsLanguage?
     public var settingsLanguage: RafGramSettingsLanguage {
         get {
-            lock.lock(); defer { lock.unlock() }
-            return RafGramSettingsLanguage(
+            if let cachedSettingsLanguage { return cachedSettingsLanguage }
+            let value = RafGramSettingsLanguage(
                 rawValue: defaults.string(forKey: "rafgram.settingsLanguage") ?? "") ?? .ar
+            cachedSettingsLanguage = value
+            return value
         }
         set {
-            lock.lock()
+            cachedSettingsLanguage = newValue
             defaults.set(newValue.rawValue, forKey: "rafgram.settingsLanguage")
-            lock.unlock()
             RafGramNotify.post(.rafGramSettingsLanguageChanged)
         }
     }

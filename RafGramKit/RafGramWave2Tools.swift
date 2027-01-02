@@ -295,15 +295,18 @@ public final class RafGramDownloads: NSObject {
     }
 
     public private(set) var items: [RafGramDownloadItem] = []
+    private var cachedCaps: RafGramDownloadCaps?
     public var caps: RafGramDownloadCaps {
         get {
-            guard let data = RafGramDefaults.shared.data(forKey: "rafgram.downloadCaps"),
-                  let caps = try? JSONDecoder().decode(RafGramDownloadCaps.self, from: data) else {
-                return RafGramDownloadCaps()
-            }
-            return caps
+            if let cachedCaps { return cachedCaps }
+            let decoded = RafGramDefaults.shared.data(forKey: "rafgram.downloadCaps")
+                .flatMap { try? JSONDecoder().decode(RafGramDownloadCaps.self, from: $0) }
+                ?? RafGramDownloadCaps()
+            cachedCaps = decoded
+            return decoded
         }
         set {
+            cachedCaps = newValue
             if let data = try? JSONEncoder().encode(newValue) {
                 RafGramDefaults.shared.set(data, forKey: "rafgram.downloadCaps")
             }
@@ -436,13 +439,24 @@ public final class RafGramDownloads: NSObject {
         save(); notify(); pump()
     }
 
+    private var lastProgressSave = Date.distantPast
+    private var lastProgressNotify = Date.distantPast
     private func update(id: String, _ mutate: (inout RafGramDownloadItem) -> Void) {
+        update(id: id, persist: true, mutate)
+    }
+    /// Progress arrives per data chunk: persisting whole queue JSON +
+    /// reloading table each time was heaviest background cost. Progress
+    /// in memory, save <= every 2s, notify <= 4x/s; state changes persist.
+    private func update(id: String, persist: Bool, _ mutate: (inout RafGramDownloadItem) -> Void) {
         lock.lock()
         if let index = items.firstIndex(where: { $0.id == id }) {
             mutate(&items[index])
         }
         lock.unlock()
-        save(); notify()
+        if persist { save(); notify(); return }
+        let now = Date()
+        if now.timeIntervalSince(lastProgressSave) >= 2 { lastProgressSave = now; save() }
+        if now.timeIntervalSince(lastProgressNotify) >= 0.25 { lastProgressNotify = now; notify() }
     }
 
     private func notify() {
@@ -565,7 +579,7 @@ public final class RafGramDownloads: NSObject {
         } else {
             speedSamples[id] = (now, done, 0)
         }
-        update(id: id) {
+        update(id: id, persist: false) {
             $0.progress = fraction
             $0.bytesDone = done
             if total > 0 { $0.bytesTotal = total }
@@ -687,18 +701,23 @@ public struct RafGramTemplate: Codable, Identifiable, Equatable {
 public final class RafGramTemplates {
     public static let shared = RafGramTemplates()
     private init() {}
+    private var cachedAll: [RafGramTemplate]?
 
     public var all: [RafGramTemplate] {
         get {
-            guard let data = RafGramDefaults.shared.data(forKey: "rafgram.templates"),
-                  let decoded = try? JSONDecoder().decode([RafGramTemplate].self, from: data) else {
-                return []
-            }
-            return decoded.sorted {
+            if let cachedAll { return cachedAll }
+            let decoded = RafGramDefaults.shared.data(forKey: "rafgram.templates")
+                .flatMap { try? JSONDecoder().decode([RafGramTemplate].self, from: $0) } ?? []
+            let sorted = decoded.sorted {
                 $0.useCount != $1.useCount ? $0.useCount > $1.useCount : $0.updatedAt > $1.updatedAt
             }
+            cachedAll = sorted
+            return sorted
         }
         set {
+            cachedAll = newValue.sorted {
+                $0.useCount != $1.useCount ? $0.useCount > $1.useCount : $0.updatedAt > $1.updatedAt
+            }
             if let data = try? JSONEncoder().encode(newValue) {
                 RafGramDefaults.shared.set(data, forKey: "rafgram.templates")
             }
@@ -758,16 +777,19 @@ public struct RafGramReminder: Codable, Identifiable, Equatable {
 public final class RafGramReminders {
     public static let shared = RafGramReminders()
     private init() {}
+    private var cachedAll: [RafGramReminder]?
 
     public var all: [RafGramReminder] {
         get {
-            guard let data = RafGramDefaults.shared.data(forKey: "rafgram.reminders"),
-                  let decoded = try? JSONDecoder().decode([RafGramReminder].self, from: data) else {
-                return []
-            }
-            return decoded.sorted { $0.fireDate < $1.fireDate }
+            if let cachedAll { return cachedAll }
+            let decoded = RafGramDefaults.shared.data(forKey: "rafgram.reminders")
+                .flatMap { try? JSONDecoder().decode([RafGramReminder].self, from: $0) } ?? []
+            let sorted = decoded.sorted { $0.fireDate < $1.fireDate }
+            cachedAll = sorted
+            return sorted
         }
         set {
+            cachedAll = newValue.sorted { $0.fireDate < $1.fireDate }
             if let data = try? JSONEncoder().encode(newValue) {
                 RafGramDefaults.shared.set(data, forKey: "rafgram.reminders")
             }
