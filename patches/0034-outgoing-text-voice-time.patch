@@ -1,0 +1,120 @@
+diff --git a/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
+--- a/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
++++ b/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
+@@ -834,6 +834,58 @@
+     }
+ }
+ 
++/// Local outgoing text transforms. They change what recipients see, so
++/// each one stays behind its own switch and never runs in secret chats.
++func rafGramApplyingOutgoingText(accountPeerId: PeerId, peerId: PeerId, messages: [EnqueueMessage]) -> [EnqueueMessage] {
++    guard peerId.namespace != Namespaces.Peer.SecretChat else { return messages }
++    let account = accountPeerId.toInt64()
++    let suffixOn = RafGramStore.shared.isOn(.autoTextSuffix, accountPeerId: account)
++    let styleOn = RafGramStore.shared.isOn(.textStyle, accountPeerId: account)
++    let alphabetOn = RafGramStore.shared.isOn(.newAlphabet, accountPeerId: account)
++    guard suffixOn || styleOn || alphabetOn else { return messages }
++    return messages.map { message in
++        guard case let .message(text, attributes, inlineStickers, mediaReference, threadId, replyToMessageId, replyToStoryId, localGroupingKey, correlationId, bubbleUpEmojiOrStickersets) = message,
++              !text.isEmpty,
++              !attributes.contains(where: { $0 is RichTextMessageAttribute }) else {
++            return message
++        }
++        var updatedText = text
++        if alphabetOn {
++            updatedText = RafGramWave3.newAlphabet(updatedText)
++        }
++        if suffixOn {
++            updatedText = RafGramWave3.applySuffix(updatedText, suffix: RafGramWave3.textSuffix())
++        }
++        var updated = attributes
++        if styleOn {
++            let style = RafGramWave3.textStyle()
++            let entity: MessageTextEntityType?
++            switch style {
++            case .plain: entity = nil
++            case .bold: entity = .Bold
++            case .italic: entity = .Italic
++            case .mono: entity = .Code
++            case .strike: entity = .Strikethrough
++            }
++            if let entity {
++                let range = 0 ..< (updatedText as NSString).length
++                // Alphabet and suffix change offsets, so the style covers
++                // the final text and replaces earlier entity ranges.
++                if alphabetOn || suffixOn {
++                    updated.removeAll { $0 is TextEntitiesMessageAttribute }
++                    updated.append(TextEntitiesMessageAttribute(entities: [MessageTextEntity(range: range, type: entity)]))
++                } else if let index = updated.firstIndex(where: { $0 is TextEntitiesMessageAttribute }),
++                   let existing = updated[index] as? TextEntitiesMessageAttribute {
++                    updated[index] = TextEntitiesMessageAttribute(entities: existing.entities + [MessageTextEntity(range: range, type: entity)])
++                } else {
++                    updated.append(TextEntitiesMessageAttribute(entities: [MessageTextEntity(range: range, type: entity)]))
++                }
++            }
++        }
++        return .message(text: updatedText, attributes: updated, inlineStickers: inlineStickers, mediaReference: mediaReference, threadId: threadId, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, localGroupingKey: localGroupingKey, correlationId: correlationId, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets)
++    }
++}
++
+ /// RafGram forward without source: when enabled, every forward leaves
+ /// with Telegram's own hide-sender-name flag (the same official option
+ /// the forward panel offers per forward), so no «forwarded from» line
+@@ -871,7 +923,8 @@
+         RafGramStore.shared.noteOutgoingReply(peerId: peerId.toInt64(), accountPeerId: account.peerId.toInt64())
+     }
+     let messages = rafGramApplyingForwardNoSource(accountPeerId: account.peerId, peerId: peerId,
+-        messages: rafGramApplyingOutgoingBold(accountPeerId: account.peerId, messages: messages))
++        messages: rafGramApplyingOutgoingText(accountPeerId: account.peerId, peerId: peerId,
++            messages: rafGramApplyingOutgoingBold(accountPeerId: account.peerId, messages: messages)))
+     let scheduledBatch = messages.allSatisfy { message in
+         message.attributes.contains { attribute in
+             guard let schedule = attribute as? OutgoingScheduleInfoMessageAttribute else { return false }
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift
+@@ -164,7 +164,7 @@
+         timestamp = orignalDate
+     }
+     
+-    var dateText = stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat)
++    var dateText = stringForMessageTimestamp(timestamp: timestamp, dateTimeFormat: dateTimeFormat, withSeconds: RafGramWave3.preciseTimeEnabled())
+     if timestamp == scheduleWhenOnlineTimestamp {
+         dateText = "         "
+     }
+diff --git a/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
+--- a/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
++++ b/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
+@@ -31,6 +31,32 @@
+ func _internal_requestEditMessage(account: Account, messageId: MessageId, text: String, media: RequestEditMessageMedia, entities: TextEntitiesMessageAttribute?, richText: RichTextMessageAttribute?, inlineStickers: [MediaId: Media], webpagePreviewAttribute: WebpagePreviewMessageAttribute?, disableUrlPreview: Bool, scheduleInfoAttribute: OutgoingScheduleInfoMessageAttribute?, invertMediaAttribute: InvertMediaMessageAttribute?) -> Signal<RequestEditMessageResult, RequestEditMessageError> {
+     // RafGram outgoing bold also applies to edits, same entity rules.
+     var entities = entities
++    var text = text
++    if richText == nil, !text.isEmpty, messageId.peerId.namespace != Namespaces.Peer.SecretChat {
++        let accountId = account.peerId.toInt64()
++        if RafGramStore.shared.isOn(.newAlphabet, accountPeerId: accountId) {
++            text = RafGramWave3.newAlphabet(text)
++            entities = nil
++        }
++        if RafGramStore.shared.isOn(.autoTextSuffix, accountPeerId: accountId) {
++            text = RafGramWave3.applySuffix(text, suffix: RafGramWave3.textSuffix())
++            entities = nil
++        }
++        if RafGramStore.shared.isOn(.textStyle, accountPeerId: accountId) {
++            let entity: MessageTextEntityType?
++            switch RafGramWave3.textStyle() {
++            case .plain: entity = nil
++            case .bold: entity = .Bold
++            case .italic: entity = .Italic
++            case .mono: entity = .Code
++            case .strike: entity = .Strikethrough
++            }
++            if let entity {
++                let range = 0 ..< (text as NSString).length
++                entities = TextEntitiesMessageAttribute(entities: (entities?.entities ?? []) + [MessageTextEntity(range: range, type: entity)])
++            }
++        }
++    }
+     if richText == nil, !text.isEmpty,
+        RafGramStore.shared.isOn(.outgoingBold, accountPeerId: account.peerId.toInt64()) {
+         entities = TextEntitiesMessageAttribute(

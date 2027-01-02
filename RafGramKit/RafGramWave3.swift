@@ -408,10 +408,28 @@ public extension RafGramWave3 {
         return mode
     }
     // Auto text suffix + text style + new alphabet (outgoing transforms)
-    static func applySuffix(_ text: String, suffix: String) -> String {
+    public static func applySuffix(_ text: String, suffix: String) -> String {
         suffix.isEmpty || text.hasSuffix(suffix) ? text : text + "\n" + suffix
     }
-    enum TextStyle: String, Codable { case plain, bold, italic, mono, strike }
+    public enum TextStyle: String, Codable { case plain, bold, italic, mono, strike }
+    public static func textSuffix() -> String {
+        RafGramDefaults.shared.string(forKey: "rafgram.textSuffix") ?? ""
+    }
+    public static func setTextSuffix(_ value: String) {
+        RafGramDefaults.shared.set(String(value.prefix(80)), forKey: "rafgram.textSuffix")
+    }
+    public static func textStyle() -> TextStyle {
+        TextStyle(rawValue: RafGramDefaults.shared.string(forKey: "rafgram.textStyle") ?? "") ?? .plain
+    }
+    public static func setTextStyle(_ style: TextStyle) {
+        RafGramDefaults.shared.set(style.rawValue, forKey: "rafgram.textStyle")
+    }
+    public static func preciseTimeEnabled() -> Bool {
+        RafGramDefaults.shared.bool(forKey: "rafgram.preciseTime")
+    }
+    public static func setPreciseTime(_ on: Bool) {
+        RafGramDefaults.shared.set(on, forKey: "rafgram.preciseTime")
+    }
     static func applyTextStyle(_ text: String, style: TextStyle) -> String {
         switch style {
         case .plain: return text
@@ -422,7 +440,7 @@ public extension RafGramWave3 {
         }
     }
     /// Decorative alphabet swap for Latin letters (reversible map).
-    static func newAlphabet(_ text: String) -> String {
+    public static func newAlphabet(_ text: String) -> String {
         let from = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
         let to = Array("αβ¢∂εƒghιjκlмηορqяѕтυνωχуzΑΒCDEFGHIJKLMNOPQRSTUVWXYZ")
         guard from.count == to.count else { return text }

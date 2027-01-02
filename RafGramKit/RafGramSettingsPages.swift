@@ -42,7 +42,10 @@ final class RafGramFeatureListViewController: UITableViewController {
                 .feature(.exportRedaction), .feature(.unreadReminder),
                 .feature(.voiceToText), .feature(.chatCategories),
                 .feature(.saveToFiles), .feature(.jumpToFirstMessage),
-                .feature(.shareSettingsLink),
+                .feature(.shareSettingsLink), .feature(.translateVoiceMessages),
+                .feature(.autoTextSuffix), .navSuffix,
+                .feature(.textStyle), .navTextStyle,
+                .feature(.newAlphabet), .navPreciseTime,
                 .feature(.decoyPIN), .navDecoy,
             ]
         case .accounts:
@@ -146,6 +149,22 @@ final class RafGramFeatureListViewController: UITableViewController {
         case .navShare:
             cell.textLabel?.text = t("مشاركة الإعدادات", "Share settings")
             cell.accessoryType = .disclosureIndicator
+        case .navSuffix:
+            cell.textLabel?.text = t("نص اللاحقة", "Suffix text")
+            cell.detailTextLabel?.text = RafGramWave3.textSuffix()
+            cell.accessoryType = .disclosureIndicator
+        case .navTextStyle:
+            cell.textLabel?.text = t("شكل النص", "Text look")
+            cell.detailTextLabel?.text = RafGramWave3.textStyle().rawValue
+            cell.accessoryType = .disclosureIndicator
+        case .navPreciseTime:
+            cell.textLabel?.text = t("وقت بالثواني", "Time with seconds")
+            let toggle = UISwitch()
+            toggle.isOn = RafGramWave3.preciseTimeEnabled()
+            toggle.accessibilityLabel = t("وقت بالثواني", "Time with seconds")
+            toggle.addTarget(self, action: #selector(togglePreciseTime(_:)), for: .valueChanged)
+            cell.accessoryView = toggle
+            cell.selectionStyle = .none
         case .navDecoy:
             cell.textLabel?.text = t("رمز وهمي", "Decoy PIN")
             cell.accessoryType = .disclosureIndicator
@@ -160,6 +179,10 @@ final class RafGramFeatureListViewController: UITableViewController {
             cell.textLabel?.textColor = .systemRed
         }
         return cell
+    }
+
+    @objc private func togglePreciseTime(_ sender: UISwitch) {
+        RafGramWave3.setPreciseTime(sender.isOn)
     }
 
     @objc private func toggled(_ sender: UISwitch) {
@@ -214,6 +237,27 @@ final class RafGramFeatureListViewController: UITableViewController {
             navigationController?.pushViewController(RafGramLocalFoldersViewController(), animated: true)
         case .navDiagnostics:
             navigationController?.pushViewController(RafGramConnectionDiagnosticsViewController(), animated: true)
+        case .navSuffix:
+            let alert = UIAlertController(title: t("نص اللاحقة", "Suffix text"), message: nil, preferredStyle: .alert)
+            alert.addTextField { $0.text = RafGramWave3.textSuffix() }
+            alert.addAction(UIAlertAction(title: t("إلغاء", "Cancel"), style: .cancel))
+            alert.addAction(UIAlertAction(title: t("حفظ", "Save"), style: .default) { _ in
+                RafGramWave3.setTextSuffix(alert.textFields?.first?.text ?? "")
+                self.tableView.reloadData()
+            })
+            present(alert, animated: true)
+        case .navTextStyle:
+            let sheet = UIAlertController(title: t("شكل النص", "Text look"), message: nil, preferredStyle: .actionSheet)
+            for style in [RafGramWave3.TextStyle.plain, .bold, .italic, .mono, .strike] {
+                sheet.addAction(UIAlertAction(title: style.rawValue, style: .default) { _ in
+                    RafGramWave3.setTextStyle(style)
+                    self.tableView.reloadData()
+                })
+            }
+            sheet.addAction(UIAlertAction(title: t("إلغاء", "Cancel"), style: .cancel))
+            present(sheet, animated: true)
+        case .navPreciseTime:
+            break
         case .navShare:
             guard RafGramStore.shared.isOn(.shareSettingsLink) else {
                 let alert = UIAlertController(title: t("المشاركة مطفأة", "Sharing is off"), message: t("شغّل «رابط مشاركة الإعدادات» أولاً.", "Turn on Share settings link first."), preferredStyle: .alert)
@@ -242,7 +286,7 @@ extension RafGramSettingsViewController {
         case feature(RafGramFeature)
         case navGhostExceptions, navHidden, navPIN, navSaved, navFont, navWallpaper
         case navKeywords, navBookmarks, navPins, navFolders, navDiagnostics, navDecoy
-        case navAccounts, navShare, addAccount, wipe
+        case navAccounts, navShare, navSuffix, navTextStyle, navPreciseTime, addAccount, wipe
     }
 }
 

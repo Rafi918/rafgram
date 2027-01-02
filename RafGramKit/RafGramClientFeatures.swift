@@ -42,7 +42,23 @@ public enum RafGramVoiceText {
                 })
             }
             alert.addAction(UIAlertAction(title: "حسناً", style: .cancel))
-            top.present(alert, animated: true)
+            let show: (String?) -> Void = { translated in
+                if let translated, !translated.isEmpty {
+                    alert.message = (text ?? "") + "\n\n" + translated
+                }
+                top.present(alert, animated: true)
+            }
+            if let text,
+               RafGramStore.shared.isOn(.translateVoiceMessages),
+               RafGramStore.shared.isOn(.translation),
+               RafGramTranslate.shouldTranslate(text) {
+                let prefs = RafGramTranslate.prefs()
+                RafGramTranslate.translate(texts: [text], from: RafGramTranslate.detect(text), to: prefs.targetLang, iraqi: prefs.iraqiStyle, allowCloud: false) { translated in
+                    DispatchQueue.main.async { show(translated?.first) }
+                }
+            } else {
+                show(nil)
+            }
         }
     }
 
