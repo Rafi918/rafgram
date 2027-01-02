@@ -1,7 +1,36 @@
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift
+index 0b210465..4a2f442d 100644
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift
+@@ -28,6 +28,7 @@ import GameUI
+ import ScreenCaptureDetection
+ import GalleryUI
+ import OpenInExternalAppUI
++import RafGramKit
+ import LegacyUI
+ import InstantPageUI
+ import LocationUI
+@@ -285,6 +286,14 @@ extension ChatControllerImpl {
+             updatedAction = .preview
+             sendImmediately = true
+         }
++        // RafGram ask-before-sending (voice): releasing the mic shows
++        // the preview draft instead of sending, the same path slowmode
++        // and paid messages use. The explicit send button in the
++        // preview is the confirmation; round video is not affected.
++        if case .send = updatedAction, self.audioRecorderValue != nil,
++           RafGramStore.shared.isOn(.askBeforeSending, accountPeerId: self.context.account.peerId.toInt64()) {
++            updatedAction = .preview
++        }
+         
+         if let audioRecorderValue = self.audioRecorderValue {
+             switch action {
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerPaidMessage.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerPaidMessage.swift
+index 6b6a2d35..48a3d7ef 100644
 --- a/submodules/TelegramUI/Sources/Chat/ChatControllerPaidMessage.swift
 +++ b/submodules/TelegramUI/Sources/Chat/ChatControllerPaidMessage.swift
-@@ -13,5 +13,18 @@
+@@ -12,8 +12,21 @@ import AnimatedTextComponent
+ import ChatMessagePaymentAlertController
  import TelegramPresentationData
  import TelegramNotices
 +import PresentationDataUtils
@@ -20,10 +49,14 @@ diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerPaidMessage.swift 
 +    }
 +
      func presentPaidMessageAlertIfNeeded(count: Int32 = 1, forceDark: Bool = false, alwaysAsk: Bool = false, completion: @escaping (Bool) -> Void) {
+         guard let peer = self.presentationInterfaceState.renderedPeer?.peer.flatMap(EnginePeer.init) else {
+             completion(false)
 diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
+index 51ea8df4..95fe3a50 100644
 --- a/submodules/TelegramUI/Sources/ChatController.swift
 +++ b/submodules/TelegramUI/Sources/ChatController.swift
-@@ -2623,4 +2623,8 @@
+@@ -2622,7 +2622,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+                 shouldAnimateMessageTransition = true
              }
              
 -            strongSelf.presentPaidMessageAlertIfNeeded(completion: { [weak strongSelf] postpone in
@@ -33,33 +66,13 @@ diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/Tel
 +                }
 +                strongSelf.presentPaidMessageAlertIfNeeded(completion: { [weak strongSelf] postpone in
                  guard let strongSelf else {
-@@ -2823,6 +2827,7 @@
-                     } else {
-                         doSend(nil)
+                     return
+                 }
+@@ -2825,6 +2829,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                      }
                  }
              })
 +            }
              return true
-diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift
---- a/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift
-+++ b/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift
-@@ -28,3 +28,4 @@
- import ScreenCaptureDetection
- import GalleryUI
- import OpenInExternalAppUI
-+import RafGramKit
-@@ -283,5 +284,13 @@
-         var sendImmediately = false
-         if let _ = self.presentationInterfaceState.sendPaidMessageStars, case .send = action {
-             updatedAction = .preview
-             sendImmediately = true
-         }
-+        // RafGram ask-before-sending (voice): releasing the mic shows
-+        // the preview draft instead of sending, the same path slowmode
-+        // and paid messages use. The explicit send button in the
-+        // preview is the confirmation; round video is not affected.
-+        if case .send = updatedAction, self.audioRecorderValue != nil,
-+           RafGramStore.shared.isOn(.askBeforeSending, accountPeerId: self.context.account.peerId.toInt64()) {
-+            updatedAction = .preview
-+        }
+         }, sendEmoji: { [weak self] text, attribute, immediately in
+             if let strongSelf = self {

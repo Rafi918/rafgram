@@ -1,7 +1,8 @@
 diff --git a/submodules/TelegramUIPreferences/BUILD b/submodules/TelegramUIPreferences/BUILD
+index a68d0316..446049f6 100644
 --- a/submodules/TelegramUIPreferences/BUILD
 +++ b/submodules/TelegramUIPreferences/BUILD
-@@ -12,6 +12,7 @@
+@@ -12,6 +12,7 @@ swift_library(
      deps = [
          "//submodules/TelegramCore:TelegramCore",
          "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
@@ -10,15 +11,20 @@ diff --git a/submodules/TelegramUIPreferences/BUILD b/submodules/TelegramUIPrefe
      visibility = [
          "//visibility:public",
 diff --git a/submodules/TelegramUIPreferences/Sources/MediaAutoDownloadSettings.swift b/submodules/TelegramUIPreferences/Sources/MediaAutoDownloadSettings.swift
+index 711f2c73..c1322a93 100644
 --- a/submodules/TelegramUIPreferences/Sources/MediaAutoDownloadSettings.swift
 +++ b/submodules/TelegramUIPreferences/Sources/MediaAutoDownloadSettings.swift
-@@ -1,4 +1,5 @@
- import Foundation
+@@ -2,6 +2,7 @@ import Foundation
  import UIKit
  import SwiftSignalKit
  import TelegramCore
 +import RafGramKit
-@@ -567,4 +568,12 @@
+ 
+ public enum MediaAutoDownloadNetworkType {
+     case wifi
+@@ -565,6 +566,14 @@ public func isAutodownloadEnabledForAnyPeerType(category: MediaAutoDownloadCateg
+ }
+ 
  public func shouldDownloadMediaAutomatically(settings: MediaAutoDownloadSettings, peerType: MediaAutoDownloadPeerType, networkType: MediaAutoDownloadNetworkType, authorPeerId: EnginePeer.Id? = nil, contactsPeerIds: Set<EnginePeer.Id> = Set(), media: EngineMedia?, isStory: Bool = false, isAd: Bool = false) -> Bool {
 +    // RafGram disable auto-download: one switch for every network,
 +    // checked before the ad/sticker bypasses below that even the
@@ -31,9 +37,13 @@ diff --git a/submodules/TelegramUIPreferences/Sources/MediaAutoDownloadSettings.
      if isAd {
          return true
      }
-@@ -604,2 +613,5 @@
+@@ -602,6 +611,9 @@ public func shouldDownloadMediaAutomatically(settings: MediaAutoDownloadSettings
+ }
+ 
  public func shouldPredownloadMedia(settings: MediaAutoDownloadSettings, peerType: MediaAutoDownloadPeerType, networkType: MediaAutoDownloadNetworkType, media: EngineMedia) -> Bool {
 +    if RafGramStore.shared.isOn(.disableAutoDownload) {
 +        return false
 +    }
      if #available(iOSApplicationExtension 10.3, *) {
+         if (networkType == .cellular && !settings.cellular.enabled) || (networkType == .wifi && !settings.wifi.enabled) {
+             return false
